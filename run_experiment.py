@@ -44,6 +44,9 @@ def main():
     parser.add_argument('--save_path', type=str, help='path to save the results of experiments')
     parser.add_argument('--save_model', action="store_true", help='Save the model for analysis later.')
 
+    parser.add_argument('--hc', type=str, default='none', help='hc method')
+    parser.add_argument('--L', type=str, default='none', help='hc method')
+
     # Extract arguments from parser
     args = parser.parse_args()
     # set initial seed
@@ -156,7 +159,9 @@ def main():
                   folder=folder,
                   dataset_path=dataset_path,
                   new_data=experiment_args["new_data"],
-                  set_idx=args.set_idx
+                  set_idx=args.set_idx,
+                  hc=args.hc,
+                  L=args.L
                   )
         # log error and traceback info to W&B, and exit gracefully
         except Exception as e:
