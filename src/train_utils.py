@@ -587,16 +587,22 @@ def train(model,
           folder,
           dataset_path,
           new_data,
-          set_idx):
+          set_idx,
+          hc,
+          L):
     
     record = {
         'loss': [],
         'Hessian/trace': [],
         'Hessian/top_eigenvalue': []
     }
-    metric_file = os.path.join(os.path.dirname(os.path.dirname(folder)), "base_metrics.npy")
-    record_path = os.path.join(folder, "record.npy")
-    density_path = os.path.join(folder, "density_data.npz")
+
+    # for file
+    if hc == 'alm':
+        hc = '_alm'
+    metric_file = os.path.join(os.path.dirname(os.path.dirname(folder)), f"base_metrics{hc}.npy")
+    record_path = os.path.join(folder, f"record{hc}.npy")
+    density_path = os.path.join(folder, f"density_data{hc}.npz")
     if not os.path.exists(metric_file):
         os.makedirs(folder)
         metrics = {
@@ -625,7 +631,7 @@ def train(model,
     if new_data:
         if not os.path.exists(dataset_path):
             os.makedirs(dataset_path)
-        training_set = os.path.join(dataset_path, f'train_{set_idx}.pt')
+        training_set = os.path.join(dataset_path, f'train_{set_idx}{hc}.pt')
         x, t, data_params = get_data(x_range, t_range, n_x, n_t, random=True, num_res_samples=n_res, device=device)
         wandb.log({'x': x, 't': t}) # Log training set
         torch.save({
@@ -635,7 +641,7 @@ def train(model,
         }, training_set)
         print("Training set has been generated!")
     else:
-        training_set = os.path.join(dataset_path, f'train_{set_idx}.pt')
+        training_set = os.path.join(dataset_path, f'train_{set_idx}{hc}.pt')
         data = torch.load(training_set, map_location=device)
         x = (data['x_res'], data['x_left'], data['x_upper'], data['x_lower'])
         t = (data['t_res'], data['t_left'], data['t_upper'], data['t_lower'])
@@ -677,7 +683,7 @@ def train(model,
                 opt.zero_grad()
                 outputs = predict(x, t, model)
                 loss_res, loss_bc, loss_ic = loss_func(x, t, outputs)
-                loss = loss_res + loss_bc + loss_ic
+                loss = L * loss_res + loss_bc + loss_ic
                 grad_tuple = torch.autograd.grad(loss, model.parameters(), create_graph=True)
                 return loss, grad_tuple
         else:
@@ -685,7 +691,7 @@ def train(model,
                 opt.zero_grad()
                 outputs = predict(x, t, model)
                 loss_res, loss_bc, loss_ic = loss_func(x, t, outputs)
-                loss = loss_res + loss_bc + loss_ic
+                loss = L * loss_res + loss_bc + loss_ic
                 loss.backward()
                 return loss
 
@@ -736,7 +742,11 @@ def train(model,
                 print(
                     'epoch %d, loss: %.5e, Hessian trace: %.5e, Hessian top eigenvalue: %.5e' % (i + 1, loss.item(), trace, top_eigenvalue[0])
                 )
-            
+
+    # post train
+    if 'alm' in hc:
+        alm()
+
     # evaluate training loss
     loss_res, loss_bc, loss_ic = loss_func(x, t, predict(x, t, model))
     loss = loss_res + loss_bc + loss_ic

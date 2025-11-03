@@ -44,7 +44,7 @@ def main():
     parser.add_argument('--save_path', type=str, help='path to save the results of experiments')
     parser.add_argument('--save_model', action="store_true", help='Save the model for analysis later.')
 
-    parser.add_argument('--hc', type=str, default='none', help='hc method')
+    parser.add_argument('--hc', type=str, default='', help='hc method')
     parser.add_argument('--L', type=str, default='none', help='hc method')
 
     # Extract arguments from parser
