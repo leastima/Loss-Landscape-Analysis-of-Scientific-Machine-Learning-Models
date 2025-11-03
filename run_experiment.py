@@ -44,8 +44,14 @@ def main():
     parser.add_argument('--save_path', type=str, help='path to save the results of experiments')
     parser.add_argument('--save_model', action="store_true", help='Save the model for analysis later.')
 
-    parser.add_argument('--hc', type=str, default='', help='hc method')
-    parser.add_argument('--L', type=str, default='none', help='hc method')
+    parser.add_argument('--hc', type=str, default='none', help='hc method')
+    parser.add_argument('--L', type=float, default=1, help='pde loss weight')
+    parser.add_argument('--alm_mu', type=float, default=2, help='hc method')
+    parser.add_argument('--alm_L', type=float, default=1, help='hc method')
+    parser.add_argument('--alm_beta', type=float, default=2, help='hc method')
+    parser.add_argument('--alm_iter', type=float, default=10, help='hc method')
+    parser.add_argument('--alm_hc', type=int, default=0b11110, help='hc method')
+    parser.add_argument('--alm_weight_decay', type=float, default=0, help='hc method')
 
     # Extract arguments from parser
     args = parser.parse_args()
@@ -140,7 +146,7 @@ def main():
                      num_layer=experiment_args["num_layers"]).to(experiment_args["device"])
         total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
         print(f"The totel number of model parameters is {total_params}.")
-        folder = os.path.join(folder, f'set_{args.set_idx}', f'seed_{initial_seed}')
+        folder = os.path.join(folder, f'set_{args.set_idx}', args.hc, f'seed_{initial_seed}')
         # train the model
         # print(experiment_args["new_data"], type(experiment_args["new_data"]))
         try:
@@ -161,7 +167,7 @@ def main():
                   new_data=experiment_args["new_data"],
                   set_idx=args.set_idx,
                   hc=args.hc,
-                  L=args.L
+                  L=args.L, alm_L=args.alm_L, alm_beta=args.alm_beta, alm_iter=args.alm_iter, alm_mu=args.alm_mu, alm_hc=args.alm_hc, weight_decay=args.alm_weight_decay
                   )
         # log error and traceback info to W&B, and exit gracefully
         except Exception as e:
@@ -171,10 +177,10 @@ def main():
         if experiment_args["save_model"]:
             if experiment_args["pde"] == "convection":
                 path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
-                f"beta_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}")
+                f"beta_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
             elif experiment_args["pde"] == "reaction":
                 path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
-                f"rho_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}")
+                f"rho_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
             elif experiment_args["pde"] == "reaction_diffusion":
                 path = os.path.join(
                     "./saved_models", 
@@ -182,7 +188,7 @@ def main():
                     f"N_f_{experiment_args['num_res']}",
                     f'nu_{experiment_args["pde_params"][1]}', 
                     f'rho_{experiment_args["pde_params"][-1]}', 
-                    f"set_{args.set_idx}"
+                    f"set_{args.set_idx}", args.hc
                     )
             elif experiment_args["pde"] == "wave":
                 path = os.path.join(
@@ -190,7 +196,7 @@ def main():
                     f"system_{experiment_args['pde']}", 
                     f"N_f_{experiment_args['num_res']}",
                     f'beta_{experiment_args["pde_params"][1]}',  
-                    f"set_{args.set_idx}"
+                    f"set_{args.set_idx}", args.hc
                     )
 
             if not os.path.exists(path):

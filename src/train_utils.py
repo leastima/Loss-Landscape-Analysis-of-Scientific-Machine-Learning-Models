@@ -26,7 +26,7 @@ OUTPUT:
 - loss_func: loss function that takes (x,t,pred) and computes the total loss
 - pde_coefs: dictionary containing coefficients of the PDE
 """
-def get_pde(pde_name, pde_params_list, loss_name): 
+def get_pde(pde_name, pde_params_list, loss_name):
     # determine loss type
     loss_options = {
         "l1": {"res": nn.L1Loss(), "bc": nn.L1Loss(), "ic": nn.L1Loss()},
@@ -34,23 +34,23 @@ def get_pde(pde_name, pde_params_list, loss_name):
         "huber": {"res": nn.HuberLoss(), "bc": nn.HuberLoss(), "ic": nn.HuberLoss()},
         "hybrid": {"res": nn.HuberLoss(), "bc": nn.MSELoss(), "ic": nn.MSELoss()}
     }
-    try: 
+    try:
         loss_type = loss_options[loss_name]
     except KeyError as ke:
         raise RuntimeError("{} is not a valid loss type.".format(ke))
 
     # parse PDE parameters
     pde_coefs = parse_params_list(pde_params_list)
-    
+
     # determine pde type
-    if pde_name == "convection": 
-        if "beta" not in pde_coefs.keys(): 
+    if pde_name == "convection":
+        if "beta" not in pde_coefs.keys():
             raise KeyError("beta is not specified for convection PDE.")
 
         x_range = [0, 2 * np.pi]
         t_range = [0, 1]
 
-        def loss_func(x, t, pred): 
+        def loss_func(x, t, pred):
             x_res, x_left, x_upper, x_lower = x
             t_res, t_left, t_upper, t_lower = t
             outputs_res, outputs_left, outputs_upper, outputs_lower = pred
@@ -66,14 +66,27 @@ def get_pde(pde_name, pde_params_list, loss_name):
 
             return loss_res, loss_bc, loss_ic
 
-    elif pde_name == "reaction_diffusion": 
-        if not {"nu", "rho"} <= pde_coefs.keys(): 
+        def loss_func_list(x, t, pred):
+            x_res, x_left, x_upper, x_lower = x
+            t_res, t_left, t_upper, t_lower = t
+            outputs_res, outputs_left, outputs_upper, outputs_lower = pred
+
+            u_x = torch.autograd.grad(outputs_res, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                      create_graph=True)[0]
+            u_t = torch.autograd.grad(outputs_res, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                      create_graph=True)[0]
+
+            return u_t + pde_coefs["beta"] * u_x, outputs_upper - outputs_lower, outputs_left[:, 0] - torch.sin(
+                x_left[:, 0])
+
+    elif pde_name == "reaction_diffusion":
+        if not {"nu", "rho"} <= pde_coefs.keys():
             raise KeyError("nu or rho is not specified for reaction diffusion PDE.")
 
         x_range = [0, 2 * np.pi]
         t_range = [0, 1]
 
-        def loss_func(x, t, pred): 
+        def loss_func(x, t, pred):
             x_res, x_left, x_upper, x_lower = x
             t_res, t_left, t_upper, t_lower = t
             outputs_res, outputs_left, outputs_upper, outputs_lower = pred
@@ -84,20 +97,37 @@ def get_pde(pde_name, pde_params_list, loss_name):
 
             loss_res = loss_type["res"](u_t - pde_coefs["nu"] * u_xx - pde_coefs["rho"] * outputs_res * (1 - outputs_res), torch.zeros_like(u_t))
             loss_bc = loss_type["bc"](outputs_upper - outputs_lower, torch.zeros_like(outputs_upper))
-            loss_ic = loss_type["ic"](outputs_left[:,0], torch.exp(-(1/2) * torch.square((x_left[:,0] - np.pi) / (np.pi / 4))))
+            # loss_ic = loss_type["ic"](outputs_left[:,0], torch.exp(-(1/2) * torch.square((x_left[:,0] - np.pi) / (np.pi / 4))))
+            loss_ic = loss_type["ic"](outputs_left[:, 0], torch.exp(-2 * torch.square(x_left[:, 0] - np.pi)))
 
             # loss = loss_res + loss_bc + loss_ic
 
             return loss_res, loss_bc, loss_ic
 
-    elif pde_name == "reaction": 
-        if "rho" not in pde_coefs.keys(): 
+        def loss_func_list(x, t, pred):
+            x_res, x_left, x_upper, x_lower = x
+            t_res, t_left, t_upper, t_lower = t
+            outputs_res, outputs_left, outputs_upper, outputs_lower = pred
+
+            u_x = torch.autograd.grad(outputs_res, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                      create_graph=True)[0]
+            u_xx = torch.autograd.grad(u_x, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                       create_graph=True)[0]
+            u_t = torch.autograd.grad(outputs_res, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                      create_graph=True)[0]
+
+            return u_t - pde_coefs["nu"] * u_xx - pde_coefs["rho"] * outputs_res * (
+                        1 - outputs_res), outputs_upper - outputs_lower, outputs_left[:, 0] - torch.exp(
+                -2 * torch.square(x_left[:, 0] - np.pi))
+
+    elif pde_name == "reaction":
+        if "rho" not in pde_coefs.keys():
             raise KeyError("rho is not specified for reaction PDE.")
 
         x_range = [0, 2 * np.pi]
         t_range = [0, 1]
 
-        def loss_func(x, t, pred): 
+        def loss_func(x, t, pred):
             x_res, x_left, x_upper, x_lower = x
             t_res, t_left, t_upper, t_lower = t
             outputs_res, outputs_left, outputs_upper, outputs_lower = pred
@@ -111,6 +141,18 @@ def get_pde(pde_name, pde_params_list, loss_name):
             # loss = loss_res + loss_bc + loss_ic
 
             return loss_res, loss_bc, loss_ic
+
+        def loss_func_list(x, t, pred):
+            x_res, x_left, x_upper, x_lower = x
+            t_res, t_left, t_upper, t_lower = t
+            outputs_res, outputs_left, outputs_upper, outputs_lower = pred
+
+            u_t = torch.autograd.grad(outputs_res, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                      create_graph=True)[0]
+
+            return u_t - pde_coefs["rho"] * outputs_res * (1 - outputs_res), \
+                   outputs_upper - outputs_lower, \
+                   outputs_left[:, 0] - torch.exp(-(1 / 2) * torch.square((x_left[:, 0] - np.pi) / (np.pi / 4)))
 
     elif pde_name == "wave":
         if "beta" not in pde_coefs.keys():
@@ -141,10 +183,33 @@ def get_pde(pde_name, pde_params_list, loss_name):
 
             return loss_res, loss_bc, loss_ic
 
-    else: 
+        def loss_func_list(x, t, pred):
+            x_res, x_left, x_upper, x_lower = x
+            t_res, t_left, t_upper, t_lower = t
+            outputs_res, outputs_left, outputs_upper, outputs_lower = pred
+
+            u_x = torch.autograd.grad(outputs_res, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                      create_graph=True)[0]
+            u_xx = torch.autograd.grad(u_x, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                       create_graph=True)[0]
+            u_t = torch.autograd.grad(outputs_res, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                      create_graph=True)[0]
+            u_tt = torch.autograd.grad(u_t, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
+                                       create_graph=True)[0]
+            ui_t = \
+            torch.autograd.grad(outputs_left, t_left, grad_outputs=torch.ones_like(outputs_left), retain_graph=True,
+                                create_graph=True)[0]
+
+            return u_tt - (pde_coefs["beta"] ** 2) * u_xx, \
+                outputs_upper, outputs_lower, \
+                   outputs_left[:, 0] - (torch.sin(np.pi * x_left[:, 0]) + 0.5 * torch.sin(
+                       2 * np.pi * x_left[:, 0])), \
+                ui_t
+
+    else:
         raise RuntimeError("{} is not a valid PDE name.".format(pde_name))
 
-    return x_range, t_range, loss_func, pde_coefs
+    return x_range, t_range, loss_func, pde_coefs, loss_func_list
 
 """
 Helper function for computing reference solution to the given PDE at given points. 
@@ -174,7 +239,8 @@ def get_ref_solutions(pde_name, pde_coefs, x, t, data_params):
         t = np.linspace(t_range[0], t_range[1], t_num).reshape(-1, 1)
         x_mesh, t_mesh = np.meshgrid(x, t)
         # compute initial solution
-        u0 = np.exp(-(1/2) * np.square((x - np.pi) / (np.pi / 4))).flatten()
+        # u0 = np.exp(-(1/2) * np.square((x - np.pi) / (np.pi / 4))).flatten()
+        u0 = np.exp(-2 * np.square((x - np.pi))).flatten()
         u = np.zeros((x_num, t_num))
         u[:-1,0] = u0
 
@@ -572,6 +638,105 @@ def get_log_times(opt, log_freq, num_epochs):
 
     return log_times
 
+def alm(model, device, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11110, weight_decay=0):
+    """
+    Generalized ALM (Augmented Lagrangian Method)
+
+    Parameters
+    ----------
+    model : nn.Module
+        The PINN model, must define loss_func_list(x, t, outputs)
+    device : torch.device
+        CUDA or CPU
+    alm_mu : float
+        Initial penalty coefficient
+    alm_L : float
+        Soft constraint weight
+    alm_beta : float
+        Multiplier for μ after each iteration
+    alm_iter : int
+        Number of ALM iterations
+    alm_hc : int (bitmask)
+        Binary flag controlling which losses use hard constraints.
+        Each bit corresponds to one loss component in model.loss_func_list().
+
+        Bit → Loss component mapping (example for PINNs):
+            bit 0 → PDE residual (loss_res)
+            bit 1 → Boundary condition (loss_bc)
+            bit 2 → Initial condition (loss_ic)
+            bit 3 → Additional boundary (loss_bc_1, optional)
+            bit 4 → Additional initial (loss_ic_1, optional)
+        Example:
+            alm_hc = 0b10110  → use hard constraints on bit 1, 2 and 4 (bc, ic, ic_1)
+
+    weight_decay : float
+        L2 regularization weight
+    """
+
+    print(f'alm_L: {alm_L}, alm_beta: {alm_beta}, alm_iter: {alm_iter}')
+
+    # === 初始化 ===
+    loss_list = model.loss_func_list(model.train_x, model.train_t,
+                                         predict(model.train_x, model.train_t, model))
+
+    n_losses = len(loss_list)
+    mu_all = alm_mu
+    model.alm_loss = 0
+
+    # 初始化每个loss的lambda
+    lambda_list = []
+    for loss_i in loss_list:
+        lam = torch.zeros((len(loss_i), 1), device=device, dtype=torch.float32, requires_grad=True)
+        lambda_list.append(lam)
+
+    # === ALM主循环 ===
+    for iter_idx in range(alm_iter):
+        print(f"\n=== ALM Iter {iter_idx + 1}/{alm_iter} ===")
+
+        # detach每个loss并更新lambda
+        loss_list = model.loss_func_list(model.train_x, model.train_t,
+                                         predict(model.train_x, model.train_t, model))
+        for i, (loss_i, lam_i) in enumerate(zip(loss_list, lambda_list)):
+            lambda_list[i] = lam_i + mu_all * loss_i.clone().detach().to(device).requires_grad_()
+
+        mu_all *= alm_beta
+
+        # === 定义closure ===
+        def closure():
+            model.opt.zero_grad()
+            outputs = predict(model.train_x, model.train_t, model)
+            losses = model.loss_func_list(model.train_x, model.train_t, outputs)
+            loss_total = torch.tensor(0.0).to(device).requires_grad_()
+
+            # 位掩码控制硬/软约束
+            for i, (loss_i, lam_i) in enumerate(zip(losses, lambda_list)):
+                if alm_hc & (1 << i):  # bit为1 → 硬约束
+                    loss_total = loss_total + torch.mean(lam_i * loss_i) + 0.5 * mu_all * torch.mean(loss_i ** 2)
+                else:  # bit为0 → 软约束
+                    loss_total = loss_total + alm_L * torch.mean(loss_i ** 2)
+
+            # L2正则化
+            l2_norm = sum(p.pow(2.0).sum() for p in model.parameters())
+            loss_total += weight_decay * l2_norm
+
+            model.alm_loss = loss_total.item()
+            loss_total.backward(retain_graph=True)
+
+            return loss_total
+
+        # === 优化一步 ===
+        model.train()
+        model.opt = get_opt(model.opt_name, model.opt_params, model.parameters())
+        model.opt.step(closure)
+
+        # 打印每个loss信息
+        losses_eval = model.loss_func_list(model.train_x, model.train_t,
+                                            predict(model.train_x, model.train_t, model))
+        loss_vals = [torch.mean(l ** 2).item() for l in losses_eval]
+        print(f"Loss components: {loss_vals}")
+
+    return model.alm_loss
+
 def train(model,
           proj_name,
           pde_name,
@@ -589,7 +754,8 @@ def train(model,
           new_data,
           set_idx,
           hc,
-          L):
+          L=1, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11110, weight_decay=0
+          ):
     
     record = {
         'loss': [],
@@ -600,9 +766,9 @@ def train(model,
     # for file
     if hc == 'alm':
         hc = '_alm'
-    metric_file = os.path.join(os.path.dirname(os.path.dirname(folder)), f"base_metrics{hc}.npy")
-    record_path = os.path.join(folder, f"record{hc}.npy")
-    density_path = os.path.join(folder, f"density_data{hc}.npz")
+    metric_file = os.path.join(os.path.dirname(os.path.dirname(folder)), f"base_metrics.npy")
+    record_path = os.path.join(folder, f"record.npy")
+    density_path = os.path.join(folder, f"density_data.npz")
     if not os.path.exists(metric_file):
         os.makedirs(folder)
         metrics = {
@@ -622,7 +788,7 @@ def train(model,
 
     model.apply(init_weights)
 
-    x_range, t_range, loss_func, pde_coefs = get_pde(pde_name, pde_params, loss_name)
+    x_range, t_range, loss_func, pde_coefs, _ = get_pde(pde_name, pde_params, loss_name)
     opt_params = get_opt_params(opt_params_list)
     opt = get_opt(opt_name, opt_params, model.parameters())
 
@@ -631,7 +797,7 @@ def train(model,
     if new_data:
         if not os.path.exists(dataset_path):
             os.makedirs(dataset_path)
-        training_set = os.path.join(dataset_path, f'train_{set_idx}{hc}.pt')
+        training_set = os.path.join(dataset_path, f'train_{set_idx}.pt')
         x, t, data_params = get_data(x_range, t_range, n_x, n_t, random=True, num_res_samples=n_res, device=device)
         wandb.log({'x': x, 't': t}) # Log training set
         torch.save({
@@ -641,7 +807,7 @@ def train(model,
         }, training_set)
         print("Training set has been generated!")
     else:
-        training_set = os.path.join(dataset_path, f'train_{set_idx}{hc}.pt')
+        training_set = os.path.join(dataset_path, f'train_{set_idx}.pt')
         data = torch.load(training_set, map_location=device)
         x = (data['x_res'], data['x_left'], data['x_upper'], data['x_lower'])
         t = (data['t_res'], data['t_left'], data['t_upper'], data['t_lower'])
@@ -745,7 +911,7 @@ def train(model,
 
     # post train
     if 'alm' in hc:
-        alm()
+        alm(model, device, alm_mu, alm_beta, alm_L, alm_iter, alm_hc, weight_decay)
 
     # evaluate training loss
     loss_res, loss_bc, loss_ic = loss_func(x, t, predict(x, t, model))
