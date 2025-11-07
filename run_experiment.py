@@ -9,7 +9,8 @@ import numpy as np
 
 from src.train_utils import set_random_seed, train
 from src.models import PINN
-from multiadam.benchmark import run_multiadam_experiment
+sys.path.append('./multiadam')  # Add multiadam to path
+from benchmark import run_multiadam_experiment
 
 def main():
     # Parse arguments
