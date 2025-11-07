@@ -30,155 +30,175 @@ from src.utils.callbacks import (
 )
 from src.utils.rar import rar_wrapper
 
-# It is recommended not to modify this example file.
-# Please copy it as benchmark_xxx.py and make changes according to your own ideas.
-# pde_list = \
-#     [Burgers1D, Burgers2D] + \
-#     [Poisson2D_Classic, PoissonBoltzmann2D, Poisson3D_ComplexGeometry, Poisson2D_ManyArea] + \
-#     [Heat2D_VaryingCoef, Heat2D_Multiscale, Heat2D_ComplexGeometry, Heat2D_LongTime] + \
-#     [NS2D_LidDriven, NS2D_BackStep, NS2D_LongTime] + \
-
-#     [KuramotoSivashinskyEquation, GrayScottEquation] + \
-#     [PoissonND, HeatND]
-
 # Updated PDE list to include reaction-diffusion variants
 pde_list = [Convection1D]
 # pde_list = [ReactionDiffusion1D]
 
-# pde_list += \
-#     [(Burgers2D, {"datapath": "ref/burgers2d_1.dat", "icpath": ("ref/burgers2d_init_u_1.dat", "ref/burgers2d_init_v_1.dat")})] + \
-#     [(Burgers2D, {"datapath": "ref/burgers2d_2.dat", "icpath": ("ref/burgers2d_init_u_2.dat", "ref/burgers2d_init_v_2.dat")})] + \
-#     [(Burgers2D, {"datapath": "ref/burgers2d_3.dat", "icpath": ("ref/burgers2d_init_u_3.dat", "ref/burgers2d_init_v_3.dat")})] + \
-#     [(Burgers2D, {"datapath": "ref/burgers2d_4.dat", "icpath": ("ref/burgers2d_init_u_4.dat", "ref/burgers2d_init_v_4.dat")})] + \
-#     [(Poisson2D_Classic, {"scale": 2})] + \
-#     [(Poisson2D_Classic, {"scale": 4})] + \
-#     [(Poisson2D_Classic, {"scale": 8})] + \
-#     [(Poisson2D_Classic, {"scale": 16})] + \
-#     [(Heat2D_Multiscale, {"init_coef": (5 * np.pi, np.pi)})] + \
-#     [(Heat2D_Multiscale, {"init_coef": (10 * np.pi, np.pi)})] + \
-#     [(Heat2D_Multiscale, {"init_coef": (40 * np.pi, np.pi)})] + \
-#     [(NS2D_LidDriven, {"datapath": "ref/lid_driven_a2.dat", "a": 2})] + \
-#     [(NS2D_LidDriven, {"datapath": "ref/lid_driven_a8.dat", "a": 8})] + \
-#     [(NS2D_LidDriven, {"datapath": "ref/lid_driven_a16.dat", "a": 16})] + \
-#     [(NS2D_LidDriven, {"datapath": "ref/lid_driven_a32.dat", "a": 32})] + \
-#     [(Wave1D, {"a": 2})] + \
-#     [(Wave1D, {"a": 6})] + \
-#     [(Wave1D, {"a": 8})] + \
-#     [(Wave1D, {"a": 10})] + \
-#     [(HeatND, {"dim": 4})] + \
-#     [(HeatND, {"dim": 6})] + \
-#     [(HeatND, {"dim": 8})] + \
-#     [(HeatND, {"dim": 10})]
-
-# class LossLandscapeCallback(dde.callbacks.Callback):
-#     """Monitor and visualize the loss landscape during training."""
-
-#     def __init__(self, log_every=1000, directions=2, alpha=1e-3):
-#         super().__init__()
-#         self.log_every = log_every
-#         self.directions = directions  # Number of random directions to sample
-#         self.alpha = alpha  # Perturbation scale
-#         self.loss_history = []
-#         self.iteration_history = []
-#         self.landscape_data = []
-
-#     def on_epoch_end(self):
-#         if self.model.train_state.step % self.log_every != 0:
-#             return
-
-#         # Store current parameters
-#         original_params = [p.data.clone() for p in self.model.net.parameters()]
-#         current_loss = self.model.train_state.loss_train
-
-#         # Record current point
-#         self.loss_history.append(current_loss)
-#         self.iteration_history.append(self.model.train_state.step)
-
-#         # Generate random directions for visualization
-#         if len(self.landscape_data) < 10:  # Limit number of landscape samples
-#             landscape_point = {"iteration": self.model.train_state.step, "loss": current_loss, "perturbations": []}
-
-#             # Generate random directions and compute loss values
-#             for _ in range(self.directions):
-#                 # Generate random perturbation direction
-#                 random_dirs = []
-#                 for p in self.model.net.parameters():
-#                     random_dirs.append(torch.randn_like(p.data) * self.alpha)
-
-#                 # Evaluate loss at perturbed points (positive direction)
-#                 for i, (p, d) in enumerate(zip(self.model.net.parameters(), random_dirs)):
-#                     p.data.add_(d)
-
-#                 # Use DeepXDE's method to compute losses
-#                 _, losses = self.model._outputs_losses(training=True)
-#                 pos_loss = torch.sum(losses).item()  # Sum all loss components
-
-#                 # Restore and go negative direction
-#                 for i, (p, d, orig) in enumerate(zip(self.model.net.parameters(), random_dirs, original_params)):
-#                     p.data.copy_(orig)
-#                     p.data.sub_(d)
-
-#                 # Use DeepXDE's method to compute losses
-#                 _, losses = self.model.outputs_losses(training=True)
-#                 neg_loss = torch.sum(losses).item()  # Sum all loss components
-
-#                 # Restore original params
-#                 for i, (p, orig) in enumerate(zip(self.model.net.parameters(), original_params)):
-#                     p.data.copy_(orig)
-
-#                 landscape_point["perturbations"].append({
-#                     "positive_loss": pos_loss,
-#                     "negative_loss": neg_loss
-#                 })
-
-#             self.landscape_data.append(landscape_point)
-
-#         # Plot if needed
-#         if self.model.train_state.step % (self.log_every * 10) == 0:
-#             self._plot_landscape()
-
-#     def _plot_landscape(self):
-#         """Plot the loss landscape."""
-#         try:
-#             import matplotlib.pyplot as plt
-
-#             plt.figure(figsize=(12, 6))
-
-#             # Plot 1: Loss curve
-#             plt.subplot(1, 2, 1)
-#             plt.semilogy(self.iteration_history, self.loss_history)
-#             plt.xlabel('Iteration')
-#             plt.ylabel('Loss')
-#             plt.title('Training Loss')
-
-#             # Plot 2: Loss landscape samples
-#             plt.subplot(1, 2, 2)
-#             colors = plt.cm.viridis(np.linspace(0, 1, len(self.landscape_data)))
-
-#             for i, point in enumerate(self.landscape_data):
-#                 x = []
-#                 y = []
-#                 for pert in point["perturbations"]:
-#                     x.append(-1)
-#                     y.append(pert["negative_loss"])
-#                     x.append(1)
-#                     y.append(pert["positive_loss"])
-
-#                 plt.plot(x, y, 'o-', color=colors[i],
-#                          alpha=0.7, label=f'Iter {point["iteration"]}')
-
-#             plt.xlabel('Perturbation Direction')
-#             plt.ylabel('Loss')
-#             plt.title('Loss Landscape Samples')
-#             plt.legend()
-
-#             plt.tight_layout()
-#             save_path = f"loss_landscape_{self.model.train_state.step}.png"
-#             plt.savefig(save_path)
-#             plt.close()
-#             print(f"Saved loss landscape plot to {save_path}")
-#         except Exception as e:
-#             print(f"Error plotting loss landscape: {e}")
+def run_multiadam_experiment(
+    pde_type="convection",
+    pde_params=None,
+    opt_name="multiadam",
+    n_colloc=10000,
+    hidden_layers="50*4",
+    lr=1e-3,
+    iterations=20000,
+    seed=1234,
+    data_seed=42,
+    device="0",
+    save_dir=None,
+    exp_name=None,
+    log_every=100,
+    plot_every=2000,
+):
+    """
+    Wrapper function to run MultiAdam experiments compatible with run_experiment.py API.
+    
+    Args:
+        pde_type: Type of PDE ('convection', 'reaction', 'diffusion', 'reaction_diffusion')
+        pde_params: Dictionary with PDE parameters (e.g., {'beta': 2.0} for convection)
+        opt_name: Optimizer name ('multiadam', 'lbfgs', 'adam', 'lra', 'ntk', etc.)
+        n_colloc: Number of collocation points
+        hidden_layers: Network architecture as string (e.g., "50*4")
+        lr: Learning rate
+        iterations: Number of training iterations
+        seed: Model initialization seed
+        data_seed: Data generation seed (for reproducibility)
+        device: GPU device ID
+        save_dir: Directory to save models and results
+        exp_name: Experiment name for logging
+        log_every: Logging frequency
+        plot_every: Plotting frequency
+    
+    Returns:
+        Trained model
+    """
+    # Set data generation seed
+    if data_seed is not None:
+        dde.config.set_random_seed(data_seed)
+        print(f"Data generation seed set to: {data_seed}")
+    
+    # Set model initialization seed
+    if seed is not None:
+        torch.manual_seed(seed)
+        np.random.seed(seed)
+        print(f"Model initialization seed set to: {seed}")
+    
+    # Initialize trainer
+    if exp_name is None:
+        date_str = time.strftime("%m.%d-%H.%M.%S", time.localtime())
+        exp_name = f"{date_str}-{pde_type}_{opt_name}"
+    
+    trainer = Trainer(exp_name, device)
+    
+    # Map PDE type to class
+    pde_map = {
+        'convection': Convection1D,
+        'reaction': Reaction1D,
+        'diffusion': Diffusion1D,
+        'reaction_diffusion': ReactionDiffusion1D,
+    }
+    
+    if pde_type not in pde_map:
+        raise ValueError(f"Unknown PDE type: {pde_type}. Available: {list(pde_map.keys())}")
+    
+    pde_class = pde_map[pde_type]
+    
+    # Prepare PDE kwargs
+    pde_kwargs = {'n_colloc': n_colloc}
+    if pde_params:
+        pde_kwargs.update(pde_params)
+    
+    def get_model():
+        """Create and configure the model"""
+        # Set model seed again in case of multiple tasks
+        if seed is not None:
+            torch.manual_seed(seed)
+            np.random.seed(seed)
+        
+        # Create PDE
+        pde = pde_class(**pde_kwargs)
+        
+        # Create network
+        hidden_layer_sizes = parse_hidden_layers(type('Args', (), {'hidden_layers': hidden_layers})())
+        net = dde.nn.FNN(
+            [pde.input_dim] + hidden_layer_sizes + [pde.output_dim],
+            "tanh",
+            "Glorot normal",
+        ).float()
+        
+        # Configure optimizer
+        if opt_name == "multiadam":
+            opt = MultiAdam(
+                net.parameters(),
+                lr=lr,
+                betas=(0.99, 0.99),
+                loss_group_idx=[pde.num_pde],
+            )
+        elif opt_name == "lbfgs":
+            opt = Adam_LBFGS(
+                net.parameters(),
+                switch_epoch=10000,
+                adam_lr=lr,
+                lbfgs_lr=1.0,
+                lbfgs_max_iter=50,
+            )
+        elif opt_name == "adam":
+            opt = torch.optim.Adam(net.parameters(), lr)
+        elif opt_name == "lra":
+            base_opt = torch.optim.Adam(net.parameters(), lr)
+            loss_weights = np.ones(pde.num_loss)
+            opt = LR_Adaptor(base_opt, loss_weights, pde.num_pde)
+        elif opt_name == "ntk":
+            base_opt = torch.optim.Adam(net.parameters(), lr)
+            loss_weights = np.ones(pde.num_loss)
+            opt = LR_Adaptor_NTK(base_opt, loss_weights, pde)
+        else:
+            raise ValueError(f"Unknown optimizer: {opt_name}")
+        
+        # Create model
+        loss_weights = [1.0, 1.0, 1.0]  # PDE, IC, BC
+        model = pde.create_model(net)
+        model.compile(opt, loss_weights=loss_weights, metrics=["l2 relative error"])
+        
+        return model
+    
+    # Setup callbacks
+    callbacks = [
+        TesterCallback(log_every=log_every),
+        PlotCallback(log_every=plot_every, fast=True),
+        LossCallback(verbose=True),
+    ]
+    
+    if save_dir:
+        callbacks.extend([
+            ModelSaveCallback(
+                save_dir=save_dir,
+                experiment_name=exp_name,
+                verbose=True,
+            ),
+            ModelCheckpointCallback(
+                save_dir=save_dir,
+                experiment_name=exp_name,
+                checkpoint_iterations=[2000, 5000, 10000, 15000, 20000],
+                verbose=True,
+            ),
+        ])
+    
+    # Add task and train
+    trainer.add_task(
+        get_model,
+        {
+            "iterations": iterations,
+            "display_every": log_every,
+            "callbacks": callbacks,
+        },
+    )
+    
+    trainer.setup(__file__, seed)
+    trainer.train_all()
+    trainer.summary()
+    
+    return trainer
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="PINNBench trainer")

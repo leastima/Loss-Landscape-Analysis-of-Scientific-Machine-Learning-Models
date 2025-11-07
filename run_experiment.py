@@ -9,6 +9,7 @@ import numpy as np
 
 from src.train_utils import set_random_seed, train
 from src.models import PINN
+from multiadam.benchmark import run_multiadam_experiment
 
 def main():
     # Parse arguments
@@ -140,69 +141,143 @@ def main():
             f'{experiment_args["pde_params"][0]}_{experiment_args["pde_params"][-1]}'
             )
 
-    with wandb.init(project=experiment_args["wandb_project"], config=experiment_args):
-        # initialize model
-        model = PINN(in_dim=2, hidden_dim=experiment_args["num_neurons"], out_dim=1,
-                     num_layer=experiment_args["num_layers"]).to(experiment_args["device"])
-        total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-        print(f"The totel number of model parameters is {total_params}.")
-        folder = os.path.join(folder, f'set_{args.set_idx}', args.hc, f'seed_{initial_seed}')
-        # train the model
-        # print(experiment_args["new_data"], type(experiment_args["new_data"]))
+    # Check if we should use MultiAdam benchmark - ONLY for multiadam optimizer
+    if experiment_args["opt"].lower() == 'multiadam':
+        print(f"\n{'='*60}")
+        print(f"Using MultiAdam benchmark implementation")
+        print(f"{'='*60}\n")
+        
+        # Prepare PDE parameters based on PDE type
+        pde_params_dict = {}
+        if experiment_args["pde"] == 'convection':
+            if experiment_args["pde_params"] and len(experiment_args["pde_params"]) > 1:
+                pde_params_dict['beta'] = float(experiment_args["pde_params"][1])
+            else:
+                pde_params_dict['beta'] = 2.0
+        elif experiment_args["pde"] == 'reaction':
+            if experiment_args["pde_params"] and len(experiment_args["pde_params"]) > 1:
+                pde_params_dict['alpha'] = float(experiment_args["pde_params"][1])
+            else:
+                pde_params_dict['alpha'] = 5.0
+        elif experiment_args["pde"] == 'diffusion':
+            if experiment_args["pde_params"] and len(experiment_args["pde_params"]) > 1:
+                pde_params_dict['tau'] = float(experiment_args["pde_params"][1])
+            else:
+                pde_params_dict['tau'] = 4.0
+        elif experiment_args["pde"] == 'reaction_diffusion':
+            if experiment_args["pde_params"]:
+                if len(experiment_args["pde_params"]) > 1:
+                    pde_params_dict['alpha'] = float(experiment_args["pde_params"][1])
+                if len(experiment_args["pde_params"]) > 0:
+                    pde_params_dict['tau'] = float(experiment_args["pde_params"][-1])
+            else:
+                pde_params_dict['alpha'] = 5.0
+                pde_params_dict['tau'] = 4.0
+        
+        # Get learning rate
+        lr = float(experiment_args["opt_params"][0]) if experiment_args["opt_params"] else 1e-3
+        
+        # Prepare save directory
+        save_dir = None
+        if experiment_args["save_model"]:
+            folder = os.path.join(folder, f'set_{args.set_idx}', args.hc, f'seed_{initial_seed}')
+            save_dir = folder
+        
+        # Run MultiAdam experiment
         try:
-            train(model,
-                  proj_name=experiment_args["wandb_project"],
-                  pde_name=experiment_args["pde"],
-                  pde_params=experiment_args["pde_params"],
-                  loss_name=experiment_args["loss"],
-                  opt_name=experiment_args["opt"],
-                  opt_params_list=experiment_args["opt_params"],
-                  n_x=experiment_args["num_x"],
-                  n_t=experiment_args["num_t"],
-                  n_res=experiment_args["num_res"],
-                  num_epochs=experiment_args["epochs"],
-                  device=experiment_args["device"],
-                  folder=folder,
-                  dataset_path=dataset_path,
-                  new_data=experiment_args["new_data"],
-                  set_idx=args.set_idx,
-                  hc=args.hc,
-                  L=args.L, alm_L=args.alm_L, alm_beta=args.alm_beta, alm_iter=args.alm_iter, alm_mu=args.alm_mu, alm_hc=args.alm_hc, weight_decay=args.alm_weight_decay
-                  )
-        # log error and traceback info to W&B, and exit gracefully
+            run_multiadam_experiment(
+                pde_type=experiment_args["pde"],
+                pde_params=pde_params_dict,
+                opt_name='multiadam',
+                n_colloc=experiment_args["num_res"],
+                hidden_layers=f"{experiment_args['num_neurons']}*{experiment_args['num_layers']}",
+                lr=lr,
+                iterations=experiment_args["epochs"],
+                seed=initial_seed,
+                data_seed=args.set_idx,  # Use set_idx as data seed for reproducibility
+                device=str(args.device),
+                save_dir=save_dir,
+                exp_name=f"{experiment_args['pde']}_multiadam_seed{initial_seed}",
+                log_every=100,
+                plot_every=2000,
+            )
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             raise e
+            
+        print(f"\n{'='*60}")
+        print(f"MultiAdam benchmark experiment completed")
+        print(f"{'='*60}\n")
         
-        if experiment_args["save_model"]:
-            if experiment_args["pde"] == "convection":
-                path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
-                f"beta_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
-            elif experiment_args["pde"] == "reaction":
-                path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
-                f"rho_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
-            elif experiment_args["pde"] == "reaction_diffusion":
-                path = os.path.join(
-                    "./saved_models", 
-                    f"system_{experiment_args['pde']}", 
-                    f"N_f_{experiment_args['num_res']}",
-                    f'nu_{experiment_args["pde_params"][1]}', 
-                    f'rho_{experiment_args["pde_params"][-1]}', 
-                    f"set_{args.set_idx}", args.hc
-                    )
-            elif experiment_args["pde"] == "wave":
-                path = os.path.join(
-                    "./saved_models", 
-                    f"system_{experiment_args['pde']}", 
-                    f"N_f_{experiment_args['num_res']}",
-                    f'beta_{experiment_args["pde_params"][1]}',  
-                    f"set_{args.set_idx}", args.hc
-                    )
+    else:
+        # Original training code path for all other optimizers
+        print(f"\n{'='*60}")
+        print(f"Using original training implementation for {experiment_args['opt']}")
+        print(f"{'='*60}\n")
+        
+        with wandb.init(project=experiment_args["wandb_project"], config=experiment_args):
+            # initialize model
+            model = PINN(in_dim=2, hidden_dim=experiment_args["num_neurons"], out_dim=1,
+                         num_layer=experiment_args["num_layers"]).to(experiment_args["device"])
+            total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+            print(f"The totel number of model parameters is {total_params}.")
+            folder = os.path.join(folder, f'set_{args.set_idx}', args.hc, f'seed_{initial_seed}')
+            # train the model
+            # print(experiment_args["new_data"], type(experiment_args["new_data"]))
+            try:
+                train(model,
+                      proj_name=experiment_args["wandb_project"],
+                      pde_name=experiment_args["pde"],
+                      pde_params=experiment_args["pde_params"],
+                      loss_name=experiment_args["loss"],
+                      opt_name=experiment_args["opt"],
+                      opt_params_list=experiment_args["opt_params"],
+                      n_x=experiment_args["num_x"],
+                      n_t=experiment_args["num_t"],
+                      n_res=experiment_args["num_res"],
+                      num_epochs=experiment_args["epochs"],
+                      device=experiment_args["device"],
+                      folder=folder,
+                      dataset_path=dataset_path,
+                      new_data=experiment_args["new_data"],
+                      set_idx=args.set_idx,
+                      hc=args.hc,
+                      L=args.L, alm_L=args.alm_L, alm_beta=args.alm_beta, alm_iter=args.alm_iter, alm_mu=args.alm_mu, alm_hc=args.alm_hc, weight_decay=args.alm_weight_decay
+                      )
+            # log error and traceback info to W&B, and exit gracefully
+            except Exception as e:
+                traceback.print_exc(file=sys.stderr)
+                raise e
+            
+            if experiment_args["save_model"]:
+                if experiment_args["pde"] == "convection":
+                    path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
+                    f"beta_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
+                elif experiment_args["pde"] == "reaction":
+                    path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
+                    f"rho_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
+                elif experiment_args["pde"] == "reaction_diffusion":
+                    path = os.path.join(
+                        "./saved_models", 
+                        f"system_{experiment_args['pde']}", 
+                        f"N_f_{experiment_args['num_res']}",
+                        f'nu_{experiment_args["pde_params"][1]}', 
+                        f'rho_{experiment_args["pde_params"][-1]}', 
+                        f"set_{args.set_idx}", args.hc
+                        )
+                elif experiment_args["pde"] == "wave":
+                    path = os.path.join(
+                        "./saved_models", 
+                        f"system_{experiment_args['pde']}", 
+                        f"N_f_{experiment_args['num_res']}",
+                        f'beta_{experiment_args["pde_params"][1]}',  
+                        f"set_{args.set_idx}", args.hc
+                        )
 
-            if not os.path.exists(path):
-                os.makedirs(path)
-            save_path = os.path.join(path, f"seed_{initial_seed}.pt")
-            torch.save(model.state_dict(), save_path)
+                if not os.path.exists(path):
+                    os.makedirs(path)
+                save_path = os.path.join(path, f"seed_{initial_seed}.pt")
+                torch.save(model.state_dict(), save_path)
 
 if __name__ == "__main__":
     main()
