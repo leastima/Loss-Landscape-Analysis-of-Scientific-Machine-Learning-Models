@@ -8,27 +8,21 @@ os.environ["DDEBACKEND"] = "pytorch"
 import numpy as np
 import torch
 import deepxde as dde
-from src.model.laaf import DNN_GAAF, DNN_LAAF
-from src.optimizer import MultiAdam, LR_Adaptor, LR_Adaptor_NTK, Adam_LBFGS
 
-# from src.pde.burgers import Burgers1D, Burgers2D
-# from src.pde.chaotic import GrayScottEquation, KuramotoSivashinskyEquation
-# from src.pde.heat import Heat2D_VaryingCoef, Heat2D_Multiscale, Heat2D_ComplexGeometry, Heat2D_LongTime, HeatND
-# from src.pde.ns import NS2D_LidDriven, NS2D_BackStep, NS2D_LongTime
-# from src.pde.poisson import Poisson2D_Classic, PoissonBoltzmann2D, Poisson3D_ComplexGeometry, Poisson2D_ManyArea, PoissonND
-# from src.pde.wave import Wave1D, Wave2D_Heterogeneous, Wave2D_LongTime
-# from src.pde.inverse import PoissonInv, HeatInv
-from src.pde.convection import Convection1D
-from src.pde.reaction_diffusion import ReactionDiffusion1D, Reaction1D, Diffusion1D
-from src.utils.args import parse_hidden_layers, parse_loss_weight
-from src.utils.callbacks import (
+# Use absolute imports from multiadam's perspective
+from multiadam_src.model.laaf import DNN_GAAF, DNN_LAAF
+from multiadam_src.optimizer import MultiAdam, LR_Adaptor, LR_Adaptor_NTK, Adam_LBFGS
+from multiadam_src.pde.convection import Convection1D
+from multiadam_src.pde.reaction_diffusion import ReactionDiffusion1D, Reaction1D, Diffusion1D
+from multiadam_src.utils.args import parse_hidden_layers, parse_loss_weight
+from multiadam_src.utils.callbacks import (
     TesterCallback,
     PlotCallback,
     LossCallback,
     ModelSaveCallback,
     ModelCheckpointCallback,
 )
-from src.utils.rar import rar_wrapper
+from multiadam_src.utils.rar import rar_wrapper
 
 # Updated PDE list to include reaction-diffusion variants
 pde_list = [Convection1D]

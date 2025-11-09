@@ -142,5 +142,5 @@ class Trainer:
                 p.join()
 
     def summary(self):
-        from src.utils import summary
+        from multiadam_src.utils import summary
         summary.summary(f"runs/{self.exp_name}", len(self.tasks), self.repeat, list(map(lambda t:t[1]['iterations'], self.tasks)))

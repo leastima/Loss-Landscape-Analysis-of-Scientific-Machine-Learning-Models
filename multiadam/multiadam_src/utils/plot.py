@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from scipy import interpolate
-from src.pde.baseclass import BaseTimePDE
+from multiadam_src.pde.baseclass import BaseTimePDE
 
 epsilon = 1e-10
 

@@ -10,7 +10,7 @@ import sys
 from deepxde.geometry import Hypercube, Interval
 from deepxde.callbacks import Callback
 from deepxde.utils.internal import list_to_str
-from src.utils import plot
+from multiadam_src.utils import plot
 
 logger = logging.getLogger(__name__)
 
