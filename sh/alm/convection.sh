@@ -18,6 +18,7 @@ hc="alm"
 
 # 固定 ALM 参数
 L=50
+alm_beta=1.2
 alm_iter=50
 MAX_JOBS=2      # 最多同时运行的任务数
 LOG_DIR="logs"
@@ -108,7 +109,7 @@ for seed in $seed_list; do
         --hc $hc \
         --L $L \
         --alm_L $alm_L \
-        --alm_beta $beta \
+        --alm_beta $alm_beta \
         --alm_iter $alm_iter \
         --alm_weight_decay $alm_weight_decay \
         --device $device_id \
