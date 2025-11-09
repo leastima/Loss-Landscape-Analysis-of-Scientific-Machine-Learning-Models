@@ -4,9 +4,11 @@
         [
             "...",
             {
-                "iterations": 1000,
+                "iterations": 20000,
                 "display_every": 100,
                 "callbacks": [
+                    "...",
+                    "...",
                     "...",
                     "...",
                     "..."
