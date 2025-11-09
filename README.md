@@ -15,7 +15,7 @@ nohup bash sh/alm/wave.sh > run_wave.out 2>&1 &
 ```bash
 device_ids: CUDA device IDs available for use.
 seednum: Number of random seeds (recommended: 3–5).
-MAX_JOBS: Maximum number of concurrent tasks per GPU (recommended: 2).
+MAX_JOBS: Maximum number of concurrent tasks (recommended: 2).
 ```
 
 ### Plot Phase Diagrams
