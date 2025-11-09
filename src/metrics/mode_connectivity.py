@@ -7,6 +7,7 @@ import os
 import numpy as np
 import math
 import copy
+<<<<<<< HEAD:mc.py
 import json
 import time
 
@@ -307,11 +308,18 @@ def cal_model(param1, param2, alpha, cal_type):
         return param1
 
 
+=======
+
+from src.models.train_utils import *
+from src.models.models import PINN
+from collections import OrderedDict
+
+>>>>>>> parent of 3b9c83e (update sh):src/metrics/mode_connectivity.py
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--pde', type=str,
                         default='convection', help='PDE type')
-    parser.add_argument('--pde_params', type=str,
+    parser.add_argument('--pde_params', nargs='+', type=str,
                         default=None, help='PDE coefficients')
     parser.add_argument('--num_layers', type=int, default=4,
                         help='number of layers of the neural net')
@@ -327,10 +335,10 @@ def main():
                         help='number of sampled residual points')
     parser.add_argument('--wandb_project', type=str,
                         default='pinns', help='W&B project name')
-    parser.add_argument('--set_idx', type=int, default=0, help='the index of dataset')
     parser.add_argument('--device', type=str, default=0, help='GPU to use')
     parser.add_argument('--save_path', type=str, help='path to save the results of experiments')
 
+    parser.add_argument('--seed_sample', type=int, default=1234, help='sample seed')
     parser.add_argument('--hc', type=str, default='alm', help='hc method')
 
     parser.add_argument('--max_model_num', type=int, default=5, help='max model num for mc')
@@ -346,35 +354,23 @@ def main():
     args = parser.parse_args()
 
     device = f'cuda:{args.device}' if torch.cuda.is_available() else 'cpu'
-    set_idx = args.set_idx
 
     model_list = []
     pde_param = json.loads(args.pde_params)
     if args.pde == "convection":
-        model_folder = os.path.join("output", "system_convection", f"N_f_{args.num_res}",
-                                    f"beta_{float(pde_param['beta'])}", f"set_{set_idx}", args.hc)
-        dataset_path = os.path.join("dataset", f'system_{args.pde}',
-                                    f'N_f_{args.num_res}', f"beta_{float(pde_param['beta'])}",
-                                    'train_' + str(set_idx) + '.pt')
+        model_folder = os.path.join("../../saved_models", "system_convection", f"N_f_{args.num_res}",
+                                    f"beta_{float(pde_param['beta'])}", args.hc)
+        dataset_path = os.path.join("../../dataset", f'system_{args.pde}',
+                          f'N_f_{args.num_res}', f"beta_{float(pde_param['beta'])}", args.hc, 'train_'+str(args.seed_sample)+'.pt')
     elif args.pde == "reaction":
-        model_folder = os.path.join("output", "system_reaction", f"N_f_{args.num_res}",
-                                    f"rho_{float(pde_param['rho'])}", f"set_{set_idx}", args.hc)
-        dataset_path = os.path.join("dataset", "system_reaction", f"N_f_{args.num_res}",
-                                    f"rho_{float(pde_param['rho'])}", 'train_' + str(set_idx) + '.pt')
+        model_folder = os.path.join("../../saved_models", "system_reaction", f"N_f_{args.num_res}", f"rho_{float(pde_param['rho'])}", args.hc)
+        dataset_path = os.path.join("../../dataset", "system_reaction", f"N_f_{args.num_res}", f"rho_{float(pde_param['rho'])}", args.hc, 'train_'+str(args.seed_sample)+'.pt')
     elif args.pde == "wave":
-        model_folder = os.path.join("output", "system_wave", f"N_f_{args.num_res}",
-                                    f'beta_{float(pde_param["beta"])}_c_{float(pde_param["c"])}', f"set_{set_idx}",
-                                    args.hc)
-        dataset_path = os.path.join("dataset", "system_wave", f"N_f_{args.num_res}",
-                                    f'beta_{float(pde_param["beta"])}_c_{float(pde_param["c"])}',
-                                    'train_' + str(set_idx) + '.pt')
+        model_folder = os.path.join("../../saved_models", "system_wave", f"N_f_{args.num_res}", f'beta_{float(pde_param["beta"])}_c_{float(pde_param["c"])}', args.hc)
+        dataset_path = os.path.join("../../dataset", "system_wave", f"N_f_{args.num_res}", f'beta_{float(pde_param["beta"])}_c_{float(pde_param["c"])}', args.hc, 'train_'+str(args.seed_sample)+'.pt')
     elif args.pde == "reaction_diffusion":
-        model_folder = os.path.join("output", "system_reaction_diffusion", f"N_f_{args.num_res}",
-                                    f'nu_{float(pde_param["nu"])}_rho_{float(pde_param["rho"])}', f"set_{set_idx}",
-                                    args.hc)
-        dataset_path = os.path.join("dataset", "system_reaction_diffusion", f"N_f_{args.num_res}",
-                                    f'nu_{float(pde_param["nu"])}_rho_{float(pde_param["rho"])}',
-                                    'train_' + str(set_idx) + '.pt')
+        model_folder = os.path.join("../../saved_models", "system_reaction_diffusion", f"N_f_{args.num_res}", f'nu_{float(pde_param["nu"])}_rho_{float(pde_param["rho"])}', args.hc)
+        dataset_path = os.path.join("../../dataset", "system_reaction_diffusion", f"N_f_{args.num_res}", f'nu_{float(pde_param["nu"])}_rho_{float(pde_param["rho"])}', args.hc, 'train_'+str(args.seed_sample)+'.pt')
 
     model_files = [f for f in os.listdir(model_folder) if f.endswith(".pt")]
     if len(model_files) == 0:
@@ -428,25 +424,25 @@ def main():
                         new_state_dict[key] = alpha * model1[key] + (1 - alpha) * model2[key]
                     else:
                         raise ValueError(f"Key '{key}' not found in model2")
-
+                    
                 model = PINN(in_dim=2, hidden_dim=args.num_neurons, out_dim=1, num_layer=args.num_layers).to(device)
                 model.load_state_dict(new_state_dict)
                 model.eval()
 
-                x_range, t_range, loss_func, pde_coefs, _ = get_pde(args.pde, args.pde_params, args.loss)
+                x_range, t_range, loss_func, pde_coefs = get_pde(args.pde, args.pde_params, args.loss)
                 data = torch.load(dataset_path, map_location=device)
                 x = (data['x_res'], data['x_left'], data['x_upper'], data['x_lower'])
                 t = (data['t_res'], data['t_left'], data['t_upper'], data['t_lower'])
                 data_params = data['data_params']
-
+            
                 loss_res, loss_bc, loss_ic = loss_func(x, t, predict(x, t, model))
                 loss = loss_res + loss_bc + loss_ic
                 loss_list.append(loss.item())
 
                 n_x_test = int((args.num_x - 1) / 2) + 1
                 n_t_test = args.num_t
-                x_test, t_test, data_params_test = get_data(x_range, t_range, n_x_test,
-                                                            n_t_test, random=False, device=device)
+                x_test, t_test, data_params_test = get_data(x_range, t_range, n_x_test, 
+                                                        n_t_test, random=False, device=device)
 
                 with torch.no_grad():
                     predictions = torch.vstack(predict(x_test, t_test, model)).cpu().detach().numpy()
@@ -462,21 +458,26 @@ def main():
     for i in range(len(model_list)):
         for j in range(len(model_list)):
             if j <= i:
+<<<<<<< HEAD:mc.py
                 lmc[i][j] = 0
 
+=======
+                mc[i][j] = 0
+            
+>>>>>>> parent of 3b9c83e (update sh):src/metrics/mode_connectivity.py
             else:
                 loss_list = lmc_matrix[i][j]['loss']  # loss list alpha from 0 to 1
-
+        
                 L_theta = loss_list[-1]  # alpha=1.0
                 L_theta_prime = loss_list[0]  # alpha=0.0
-
+        
                 mid_losses = np.array(loss_list)
                 midpoint = 0.5 * (L_theta + L_theta_prime)
-
+        
                 deviations = np.abs(midpoint - mid_losses)
                 t_star_idx = np.argmax(deviations)
                 L_gamma_t_star = mid_losses[t_star_idx]
-
+        
                 mc_val = midpoint - L_gamma_t_star
                 lmc[i][j] = mc_val
 
@@ -565,7 +566,6 @@ def main():
         np.save(model_folder + '/mode_connectivity.npy', result)
     else:
         np.save(model_folder + '/mode_connectivity.npy', result)
-
 
 if __name__ == "__main__":
     main()
