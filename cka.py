@@ -6,20 +6,22 @@ import torch
 import os
 import numpy as np
 import math
+import json
 
-from src.models.train_utils import *
-from src.models.models import PINN
+from src.train_utils import *
+from src.models import PINN
+
 
 class CKA(object):
-    def __init__(self):
-        pass
+    def __init__(self, device):
+        self.device = device
 
     def centering(self, K):
         n = K.shape[0]
         unit = torch.ones([n, n])
         I = torch.eye(n)
         H = I - unit / n
-        H = H.cuda()
+        H = H.to(self.device)
         return H @ K @ H
 
     def rbf(self, X, sigma=None):
@@ -56,11 +58,12 @@ class CKA(object):
 
         return hsic / (var1 * var2)
 
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--pde', type=str,
                         default='convection', help='PDE type')
-    parser.add_argument('--pde_params', nargs='+', type=str,
+    parser.add_argument('--pde_params', type=str,
                         default=None, help='PDE coefficients')
     parser.add_argument('--num_layers', type=int, default=4,
                         help='number of layers of the neural net')
@@ -72,10 +75,11 @@ def main():
                         help='number of spatial sample points (power of 2 + 1)')
     parser.add_argument('--num_t', type=int, default=101,
                         help='number of temporal sample points')
-    parser.add_argument('--num_res', type=int, default=10000,
+    parser.add_argument('--num_res', type=int, default=1000,
                         help='number of sampled residual points')
     parser.add_argument('--wandb_project', type=str,
                         default='pinns', help='W&B project name')
+    parser.add_argument('--set_idx', type=int, default=0, help='the index of dataset')
     parser.add_argument('--device', type=str, default=0, help='GPU to use')
     parser.add_argument('--save_path', type=str, help='path to save the results of experiments')
     parser.add_argument('--hc', type=str, default='none', help='soft or hard constraint')
@@ -84,6 +88,7 @@ def main():
     args = parser.parse_args()
 
     device = f'cuda:{args.device}' if torch.cuda.is_available() else 'cpu'
+    set_idx = args.set_idx
 
     print("Collocation points: ", args.num_res)
 
@@ -92,13 +97,19 @@ def main():
 
     model_list = []
     if args.pde == "convection":
-        model_folder = os.path.join("../../saved_models", "system_convection", f"N_f_{args.num_res}", f"beta_{float(pde_param['beta'])}", args.hc)
+        model_folder = os.path.join("output", "system_convection", f"N_f_{args.num_res}",
+                                    f"beta_{float(pde_param['beta'])}", f"set_{set_idx}", args.hc)
     elif args.pde == "reaction":
-        model_folder = os.path.join("../../saved_models", "system_reaction", f"N_f_{args.num_res}", f"rho_{float(pde_param['rho'])}", args.hc)
+        model_folder = os.path.join("output", "system_reaction", f"N_f_{args.num_res}",
+                                    f"rho_{float(pde_param['rho'])}", f"set_{set_idx}", args.hc)
     elif args.pde == "wave":
-        model_folder = os.path.join("../../saved_models", "system_wave", f"N_f_{args.num_res}", f'beta_{float(pde_param["beta"])}_c_{float(pde_param["c"])}', args.hc)
+        model_folder = os.path.join("output", "system_wave", f"N_f_{args.num_res}",
+                                    f'beta_{float(pde_param["beta"])}_c_{float(pde_param["c"])}', f"set_{set_idx}",
+                                    args.hc)
     elif args.pde == "reaction_diffusion":
-        model_folder = os.path.join("../../saved_models", "system_reaction_diffusion", f"N_f_{args.num_res}", f'nu_{float(pde_param["nu"])}_rho_{float(pde_param["rho"])}', args.hc)
+        model_folder = os.path.join("output", "system_reaction_diffusion", f"N_f_{args.num_res}",
+                                    f'nu_{float(pde_param["nu"])}_rho_{float(pde_param["rho"])}', f"set_{set_idx}",
+                                    args.hc)
 
     for filename in os.listdir(model_folder):
         if filename.endswith(".pt"):
@@ -108,13 +119,13 @@ def main():
             model.eval()
             model_list.append(model)
 
-    x_range, t_range, loss_func, pde_coefs = get_pde(args.pde, args.pde_params, args.loss)
+    x_range, t_range, loss_func, pde_coefs, _ = get_pde(args.pde, args.pde_params, args.loss)
     n_x_test = int((args.num_x - 1) / 2) + 1
     n_t_test = args.num_t
     x, t, data_params = get_data(x_range, t_range, n_x_test, n_t_test, random=False, device=device)
 
     metrics = {}
-    
+
     # calculate the CKA similarity
     linear_cka_matrix = np.zeros((len(model_list), len(model_list)))
     for i in range(len(model_list)):
@@ -131,7 +142,7 @@ def main():
                 X = torch.tensor(X).float().to(device)
                 Y = torch.tensor(Y).float().to(device)
 
-                np_cka = CKA()
+                np_cka = CKA(device)
                 cka_res = np_cka.linear_CKA(X, Y)
                 linear_cka_matrix[i, j] = cka_res
 
@@ -144,6 +155,7 @@ def main():
         np.save(model_folder + '/cka_metric.npy', metrics)
     else:
         np.save(model_folder + '/cka_metric.npy', metrics)
+
 
 if __name__ == "__main__":
     main()

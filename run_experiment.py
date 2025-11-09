@@ -7,16 +7,19 @@ import torch
 import os
 import numpy as np
 
-from src.train_utils import set_random_seed, train
+os.environ["WANDB_MODE"] = "offline"
+
+from src.train_utils import set_random_seed, train, parse_params_list
 from src.models import PINN
+
 
 def main():
     # Parse arguments
     parser = argparse.ArgumentParser()
-    parser.add_argument('--seed', type=int, default=1234, help='initial seed')
+    parser.add_argument('--initial_seed', type=int, default=1234, help='initial seed')
     parser.add_argument('--pde', type=str,
                         default='convection', help='PDE type')
-    parser.add_argument('--pde_params', nargs='+', type=str,
+    parser.add_argument('--pde_params', type=str,
                         default=None, help='PDE coefficients')
     parser.add_argument('--opt', type=str, default='lbfgs',
                         help='optimizer to use')
@@ -34,7 +37,7 @@ def main():
                         help='number of temporal sample points')
     parser.add_argument('--num_res', type=int, default=10000,
                         help='number of sampled residual points')
-    parser.add_argument('--epochs', type=int, default=1000,
+    parser.add_argument('--epochs', type=int, default=1,
                         help='number of epochs to run')
     parser.add_argument('--wandb_project', type=str,
                         default='pinns', help='W&B project name')
@@ -49,19 +52,19 @@ def main():
     parser.add_argument('--alm_mu', type=float, default=2, help='hc method')
     parser.add_argument('--alm_L', type=float, default=1, help='hc method')
     parser.add_argument('--alm_beta', type=float, default=2, help='hc method')
-    parser.add_argument('--alm_iter', type=float, default=10, help='hc method')
+    parser.add_argument('--alm_iter', type=int, default=10, help='hc method')
     parser.add_argument('--alm_hc', type=int, default=0b11110, help='hc method')
     parser.add_argument('--alm_weight_decay', type=float, default=0, help='hc method')
 
     # Extract arguments from parser
     args = parser.parse_args()
     # set initial seed
-    initial_seed = args.seed
+    initial_seed = args.initial_seed
     set_random_seed(initial_seed)
 
     # organize arguments for the experiment into a dictionary for logging purpose
     experiment_args = {
-        "initial_seed": args.seed,
+        "initial_seed": args.initial_seed,
         "pde": args.pde,
         "pde_params": args.pde_params,
         "opt": args.opt,
@@ -71,7 +74,7 @@ def main():
         "loss": args.loss,
         "num_x": args.num_x,
         "num_t": args.num_t,
-        "num_res": args.num_res, 
+        "num_res": args.num_res,
         "epochs": args.epochs,
         "wandb_project": args.wandb_project,
         "new_data": bool(args.new_data),
@@ -97,48 +100,61 @@ def main():
     print("Weights and Biases project: {}".format(
         experiment_args["wandb_project"]))
     print("GPU to use: {}".format(experiment_args["device"]))
-    
+
+    pde_params = parse_params_list(args.pde_params)
+
     if experiment_args["pde"] == 'reaction_diffusion':
         folder = os.path.join(
-            experiment_args["save_path"], 
-            f'system_{experiment_args["pde"]}', 
-            f'N_f_{experiment_args["num_res"]}', 
-            f'nu_{experiment_args["pde_params"][1]}', 
-            f'rho_{experiment_args["pde_params"][-1]}'
-            )
+            experiment_args["save_path"],
+            f'system_{experiment_args["pde"]}',
+            f'N_f_{experiment_args["num_res"]}',
+            f'nu_{float(pde_params["nu"])}_rho_{float(pde_params["rho"])}'
+        )
         dataset_path = os.path.join(
-            "./dataset", 
-            f'system_{experiment_args["pde"]}', 
-            f'N_f_{experiment_args["num_res"]}', 
-            f'nu_{experiment_args["pde_params"][1]}', 
-            f'rho_{experiment_args["pde_params"][-1]}'
-            )
+            "./dataset",
+            f'system_{experiment_args["pde"]}',
+            f'N_f_{experiment_args["num_res"]}',
+            f'nu_{float(pde_params["nu"])}_rho_{float(pde_params["rho"])}'
+        )
     elif args.pde == 'convection':
         folder = os.path.join(
-            experiment_args["save_path"], 
-            f'system_{experiment_args["pde"]}', 
+            experiment_args["save_path"],
+            f'system_{experiment_args["pde"]}',
             f'N_f_{experiment_args["num_res"]}',
-            f'{experiment_args["pde_params"][0]}_{float(experiment_args["pde_params"][-1])}'
-            )
+            f'beta_{float(pde_params["beta"])}'
+        )
         dataset_path = os.path.join(
-            "./dataset", 
-            f'system_{experiment_args["pde"]}', 
+            "./dataset",
+            f'system_{experiment_args["pde"]}',
             f'N_f_{experiment_args["num_res"]}',
-            f'{experiment_args["pde_params"][0]}_{float(experiment_args["pde_params"][-1])}'
-            )
-    else:
+            f'beta_{float(pde_params["beta"])}'
+        )
+    elif args.pde == 'reaction':
         folder = os.path.join(
-            experiment_args["save_path"], 
-            f'system_{experiment_args["pde"]}', 
+            experiment_args["save_path"],
+            f'system_{experiment_args["pde"]}',
             f'N_f_{experiment_args["num_res"]}',
-            f'{experiment_args["pde_params"][0]}_{experiment_args["pde_params"][-1]}'
-            )
+            f'rho_{float(pde_params["rho"])}'
+        )
         dataset_path = os.path.join(
-            "./dataset", 
-            f'system_{experiment_args["pde"]}', 
+            "./dataset",
+            f'system_{experiment_args["pde"]}',
             f'N_f_{experiment_args["num_res"]}',
-            f'{experiment_args["pde_params"][0]}_{experiment_args["pde_params"][-1]}'
-            )
+            f'rho_{float(pde_params["rho"])}'
+        )
+    elif args.pde == 'wave':
+        folder = os.path.join(
+            experiment_args["save_path"],
+            f'system_{experiment_args["pde"]}',
+            f'N_f_{experiment_args["num_res"]}',
+            f'beta_{float(pde_params["beta"])}_c_{float(pde_params["c"])}'
+        )
+        dataset_path = os.path.join(
+            "./dataset",
+            f'system_{experiment_args["pde"]}',
+            f'N_f_{experiment_args["num_res"]}',
+            f'beta_{float(pde_params["beta"])}_c_{float(pde_params["c"])}'
+        )
 
     with wandb.init(project=experiment_args["wandb_project"], config=experiment_args):
         # initialize model
@@ -146,7 +162,7 @@ def main():
                      num_layer=experiment_args["num_layers"]).to(experiment_args["device"])
         total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
         print(f"The totel number of model parameters is {total_params}.")
-        folder = os.path.join(folder, f'set_{args.set_idx}', args.hc, f'seed_{initial_seed}')
+        folder = os.path.join(folder, f'set_{args.set_idx}', args.hc)
         # train the model
         # print(experiment_args["new_data"], type(experiment_args["new_data"]))
         try:
@@ -166,43 +182,50 @@ def main():
                   dataset_path=dataset_path,
                   new_data=experiment_args["new_data"],
                   set_idx=args.set_idx,
+                  sample_seed=args.set_idx,
+                  initial_seed=args.initial_seed,
                   hc=args.hc,
-                  L=args.L, alm_L=args.alm_L, alm_beta=args.alm_beta, alm_iter=args.alm_iter, alm_mu=args.alm_mu, alm_hc=args.alm_hc, weight_decay=args.alm_weight_decay
+                  L=args.L, alm_L=args.alm_L, alm_beta=args.alm_beta, alm_iter=args.alm_iter, alm_mu=args.alm_mu,
+                  alm_hc=args.alm_hc, weight_decay=args.alm_weight_decay
                   )
         # log error and traceback info to W&B, and exit gracefully
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             raise e
-        
-        if experiment_args["save_model"]:
-            if experiment_args["pde"] == "convection":
-                path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
-                f"beta_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
-            elif experiment_args["pde"] == "reaction":
-                path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
-                f"rho_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
-            elif experiment_args["pde"] == "reaction_diffusion":
-                path = os.path.join(
-                    "./saved_models", 
-                    f"system_{experiment_args['pde']}", 
-                    f"N_f_{experiment_args['num_res']}",
-                    f'nu_{experiment_args["pde_params"][1]}', 
-                    f'rho_{experiment_args["pde_params"][-1]}', 
-                    f"set_{args.set_idx}", args.hc
-                    )
-            elif experiment_args["pde"] == "wave":
-                path = os.path.join(
-                    "./saved_models", 
-                    f"system_{experiment_args['pde']}", 
-                    f"N_f_{experiment_args['num_res']}",
-                    f'beta_{experiment_args["pde_params"][1]}',  
-                    f"set_{args.set_idx}", args.hc
-                    )
 
-            if not os.path.exists(path):
-                os.makedirs(path)
+        if experiment_args["save_model"]:
+            # if experiment_args["pde"] == "convection":
+            #     path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
+            #     f"beta_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
+            # elif experiment_args["pde"] == "reaction":
+            #     path = os.path.join("./saved_models", f"system_{experiment_args['pde']}", f"N_f_{experiment_args['num_res']}",
+            #     f"rho_{experiment_args['pde_params'][1]}", f"set_{args.set_idx}", args.hc)
+            # elif experiment_args["pde"] == "reaction_diffusion":
+            #     path = os.path.join(
+            #         "./saved_models",
+            #         f"system_{experiment_args['pde']}",
+            #         f"N_f_{experiment_args['num_res']}",
+            #         f'nu_{experiment_args["pde_params"][1]}',
+            #         f'rho_{experiment_args["pde_params"][-1]}',
+            #         f"set_{args.set_idx}", args.hc
+            #         )
+            # elif experiment_args["pde"] == "wave":
+            #     path = os.path.join(
+            #         "./saved_models",
+            #         f"system_{experiment_args['pde']}",
+            #         f"N_f_{experiment_args['num_res']}",
+            #         f'beta_{experiment_args["pde_params"][1]}',
+            #         f"set_{args.set_idx}", args.hc
+            #         )
+
+            # if not os.path.exists(path):
+            #     os.makedirs(path)
+
+            path = folder
             save_path = os.path.join(path, f"seed_{initial_seed}.pt")
             torch.save(model.state_dict(), save_path)
+            print(save_path)
+
 
 if __name__ == "__main__":
     main()
