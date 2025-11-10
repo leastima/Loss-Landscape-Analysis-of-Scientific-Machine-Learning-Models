@@ -23,7 +23,7 @@ alm_L=100
 alm_beta=1.1
 alm_iter=100
 
-MAX_JOBS=4      # 最多同时运行的任务数
+MAX_JOBS=2      # 最多同时运行的任务数
 LOG_DIR="logs"
 mkdir -p "$LOG_DIR"
 

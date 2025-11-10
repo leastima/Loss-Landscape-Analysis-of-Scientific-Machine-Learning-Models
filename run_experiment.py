@@ -17,7 +17,7 @@ from benchmark import run_multiadam_experiment
 def main():
     # Parse arguments
     parser = argparse.ArgumentParser()
-    parser.add_argument('--seed', type=int, default=1234, help='initial seed')
+    parser.add_argument('--initial_seed', type=int, default=1234, help='initial seed')
     parser.add_argument('--pde', type=str,
                         default='convection', help='PDE type')
     parser.add_argument('--pde_params', type=str,
@@ -60,12 +60,12 @@ def main():
     # Extract arguments from parser
     args = parser.parse_args()
     # set initial seed
-    initial_seed = args.seed
+    initial_seed = args.initial_seed
     set_random_seed(initial_seed)
 
     # organize arguments for the experiment into a dictionary for logging purpose
     experiment_args = {
-        "initial_seed": args.seed,
+        "initial_seed": args.initial_seed,
         "pde": args.pde,
         "pde_params": args.pde_params,
         "opt": args.opt,
