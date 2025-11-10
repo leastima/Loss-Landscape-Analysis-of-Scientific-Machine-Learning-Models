@@ -8,22 +8,22 @@
 
 # ============ 用户配置区 ============
 device_ids=(4)   # 可用 GPU 列表
-rho_list=(3 4 5 6 7 8 9 10 11 12)
-numres_list=(10 50 100 250 500 1000 2000 5000 10000 20000)
+rho_list=(1 2 3 4 5 6 7 8 9 10 11 12)
+numres_list=(5 10 50 100 250 500 1000 2000 5000 10000 20000)
 seednum=5
 save_path="output"
 pde="reaction"
 pde_params_template='{"rho":%d}'
 hc="alm"
+alm_weight_decay=0
 
 # 固定 ALM 参数（和示例命令一致）
 L=1
 alm_L=100
 alm_beta=1.1
 alm_iter=100
-alm_weight_decay=0
 
-MAX_JOBS=2      # 最多同时运行的任务数
+MAX_JOBS=4      # 最多同时运行的任务数
 LOG_DIR="logs"
 mkdir -p "$LOG_DIR"
 
