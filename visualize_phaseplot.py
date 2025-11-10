@@ -173,7 +173,7 @@ def plot_2Dphase(phase2D, x_label_list, y_label_list, metric, metric_title, pde,
         json.dump(json_data, f, indent=2)
 
 
-hc = 'none'
+hc = 'alm'
 set_idx = 0
 sample_seed = 0
 show_values = True
