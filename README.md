@@ -40,7 +40,7 @@ Run a single experiment with specified parameters:
 python run_experiment.py \
     --opt multiadam \
     --pde convection \
-    --pde_params beta 2.0 \
+    --pde_params '{"beta":2.0}' \
     --num_res 10000 \
     --num_layers 4 \
     --num_neurons 50 \
@@ -54,7 +54,7 @@ python run_experiment.py \
 python run_experiment.py \
     --opt lbfgs \
     --pde convection \
-    --pde_params beta 5.0 \
+    --pde_params '{"beta":2.0}' \
     --num_res 10000 \
     --epochs 20000 \
     --seed 1234 \
