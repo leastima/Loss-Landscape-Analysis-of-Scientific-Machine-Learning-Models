@@ -43,7 +43,7 @@ def main():
     parser.add_argument('--new_data', action="store_true", help='whether to create a new training set')
     parser.add_argument('--set_idx', type=int, default=0, help='the index of dataset')
     parser.add_argument('--device', type=str, default=0, help='GPU to use')
-    parser.add_argument('--save_path', type=str, help='path to save the results of experiments')
+    parser.add_argument('--save_path', type=str, default=None, help='path to save the results of experiments')
     parser.add_argument('--save_model', action="store_true", help='Save the model for analysis later.')
 
     parser.add_argument('--hc', type=str, default='none', help='hc method')
@@ -100,47 +100,48 @@ def main():
         experiment_args["wandb_project"]))
     print("GPU to use: {}".format(experiment_args["device"]))
     
-    if experiment_args["pde"] == 'reaction_diffusion':
-        folder = os.path.join(
-            experiment_args["save_path"], 
-            f'system_{experiment_args["pde"]}', 
-            f'N_f_{experiment_args["num_res"]}', 
-            f'nu_{experiment_args["pde_params"][1]}', 
-            f'rho_{experiment_args["pde_params"][-1]}'
-            )
-        dataset_path = os.path.join(
-            "./dataset", 
-            f'system_{experiment_args["pde"]}', 
-            f'N_f_{experiment_args["num_res"]}', 
-            f'nu_{experiment_args["pde_params"][1]}', 
-            f'rho_{experiment_args["pde_params"][-1]}'
-            )
-    elif args.pde == 'convection':
-        folder = os.path.join(
-            experiment_args["save_path"], 
-            f'system_{experiment_args["pde"]}', 
-            f'N_f_{experiment_args["num_res"]}',
-            f'{experiment_args["pde_params"][0]}_{float(experiment_args["pde_params"][-1])}'
-            )
-        dataset_path = os.path.join(
-            "./dataset", 
-            f'system_{experiment_args["pde"]}', 
-            f'N_f_{experiment_args["num_res"]}',
-            f'{experiment_args["pde_params"][0]}_{float(experiment_args["pde_params"][-1])}'
-            )
-    else:
-        folder = os.path.join(
-            experiment_args["save_path"], 
-            f'system_{experiment_args["pde"]}', 
-            f'N_f_{experiment_args["num_res"]}',
-            f'{experiment_args["pde_params"][0]}_{experiment_args["pde_params"][-1]}'
-            )
-        dataset_path = os.path.join(
-            "./dataset", 
-            f'system_{experiment_args["pde"]}', 
-            f'N_f_{experiment_args["num_res"]}',
-            f'{experiment_args["pde_params"][0]}_{experiment_args["pde_params"][-1]}'
-            )
+    if experiment_args["save_path"] is not None:
+        if experiment_args["pde"] == 'reaction_diffusion':
+            folder = os.path.join(
+                experiment_args["save_path"], 
+                f'system_{experiment_args["pde"]}', 
+                f'N_f_{experiment_args["num_res"]}', 
+                f'nu_{experiment_args["pde_params"][1]}', 
+                f'rho_{experiment_args["pde_params"][-1]}'
+                )
+            dataset_path = os.path.join(
+                "./dataset", 
+                f'system_{experiment_args["pde"]}', 
+                f'N_f_{experiment_args["num_res"]}', 
+                f'nu_{experiment_args["pde_params"][1]}', 
+                f'rho_{experiment_args["pde_params"][-1]}'
+                )
+        elif args.pde == 'convection':
+            folder = os.path.join(
+                experiment_args["save_path"], 
+                f'system_{experiment_args["pde"]}', 
+                f'N_f_{experiment_args["num_res"]}',
+                f'{experiment_args["pde_params"][0]}_{float(experiment_args["pde_params"][-1])}'
+                )
+            dataset_path = os.path.join(
+                "./dataset", 
+                f'system_{experiment_args["pde"]}', 
+                f'N_f_{experiment_args["num_res"]}',
+                f'{experiment_args["pde_params"][0]}_{float(experiment_args["pde_params"][-1])}'
+                )
+        else:
+            folder = os.path.join(
+                experiment_args["save_path"], 
+                f'system_{experiment_args["pde"]}', 
+                f'N_f_{experiment_args["num_res"]}',
+                f'{experiment_args["pde_params"][0]}_{experiment_args["pde_params"][-1]}'
+                )
+            dataset_path = os.path.join(
+                "./dataset", 
+                f'system_{experiment_args["pde"]}', 
+                f'N_f_{experiment_args["num_res"]}',
+                f'{experiment_args["pde_params"][0]}_{experiment_args["pde_params"][-1]}'
+                )
 
     # Check if we should use MultiAdam benchmark - ONLY for multiadam optimizer
     if experiment_args["opt"].lower() == 'multiadam':
