@@ -8,6 +8,12 @@ MODEL_SAVE_DIR="/scratch/kenzhong/pinnacle/convection/lbfgs/models"
 mkdir -p "$MODEL_SAVE_DIR"
 echo "Models will be saved to $MODEL_SAVE_DIR"
 
+# Hyperparameter configurations
+betas=(5 6 7 8 9 10 15 20 25 30 50 70 100 150)
+n_collocs=(10 50 100 150 200 250 500 1000 2000 5000 10000 15000 20000 25000)
+model_seeds=(123) # Different model initialization seeds for CKA analysis
+data_seed=42      # Fixed data seed - all models use same training data
+
 # Create output log directory
 OUTPUT_LOG_DIR="/scratch/kenzhong/pinnacle/convection/lbfgs/results"
 mkdir -p "$OUTPUT_LOG_DIR"
@@ -31,20 +37,9 @@ for tracking_file in /tmp/gpu_*_pid_*; do
 done
 
 # GPU Configuration - specify which GPUs to use
-# Example: GPUS=(0 1)  # Use only GPUs 0 and 1
-# Example: GPUS=(2 3 4 5)  # Use GPUs 2, 3, 4, 5
-# Example: GPUS=(0 1 2 3 4 5 6 7)  # Use all GPUs
-GPUS=(4) # Default: use only GPU 0
+GPUS=(0) # Default: use only GPU 0
 
-# Parameters for the sweep
-# betas=(2) # Single experiment
-# n_collocs=(1024)  # Single experiment
-# model_seeds=(123)  # Single experiment
-betas=(2 5 7 15 30 70)
-n_collocs=(2 16 128 1024 8192 16384)
-model_seeds=(123) # Different model initialization seeds for CKA analysis
-data_seed=42      # Fixed data seed - all models use same training data
-methods=("lbfgs")
+methods=("multiadam")
 hidden_layers="50*4"
 pids=()
 
@@ -53,56 +48,6 @@ declare -A gpu_jobs
 for gpu in "${GPUS[@]}"; do
   gpu_jobs[$gpu]=0
 done
-
-# # Function to check if GPU is free for our use - SINGLE TASK VERSION
-# is_gpu_free() {
-#   local gpu=$1
-
-#   # Check if this GPU is in our allowed list
-#   local gpu_allowed=false
-#   for allowed_gpu in "${GPUS[@]}"; do
-#     if [ "$gpu" -eq "$allowed_gpu" ]; then
-#       gpu_allowed=true
-#       break
-#     fi
-#   done
-
-#   if [ "$gpu_allowed" = false ]; then
-#     return 1  # GPU not in our allowed list
-#   fi
-
-#   # For single task allocation, we only use completely free GPUs
-#   if [ "${gpu_jobs[$gpu]}" -ge 2 ]; then
-#     return 1
-#   fi
-
-#   # Get the full GPU line from gpustat
-#   local gpu_line=$(gpustat | grep "^\[$gpu\]")
-
-#   # First check: Is the GPU completely empty?
-#   if echo "$gpu_line" | grep -q "0 / 46068 MB |$"; then
-#     return 0  # GPU is completely free (0 MB used)
-#   fi
-
-#   # Extract only usernames from the gpustat output
-#   local usernames=$(echo "$gpu_line" | grep -o "[a-zA-Z0-9]*([0-9]*M)" | sed 's/(.*//')
-
-#   # Check if there are any other users
-#   local other_users=$(echo "$usernames" | grep -v "f007zmd")
-
-#   # If there are no users at all
-#   if [ -z "$usernames" ]; then
-#     return 0  # GPU has some memory usage but no users
-#   fi
-
-#   # If only our user is on this GPU and we have no processes
-#   local our_count=$(echo "$usernames" | grep -c "f007zmd")
-#   if [ -z "$other_users" ] && [ "$our_count" -eq 0 ]; then
-#     return 0  # Only our user with no processes
-#   fi
-
-#   return 1
-# }
 
 # Function to check if GPU is free for our use - ALLOWS 1 TASK ON designated GPUs ONLY
 is_gpu_free() {
