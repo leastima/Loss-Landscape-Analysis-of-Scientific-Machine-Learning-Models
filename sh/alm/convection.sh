@@ -1,8 +1,8 @@
 #!/bin/bash
 # =====================================================
 # 智能GPU批量实验脚本 (限制并发数 N=2)
+# - 若系统无GPU则自动使用CPU
 # - GPU 占用率 < 50% 才会被分配
-# - 动态调整 alm_L 和 weight_decay
 # - 最多同时运行 N=2 个任务
 # =====================================================
 
@@ -24,6 +24,20 @@ MAX_JOBS=2      # 最多同时运行的任务数
 LOG_DIR="logs"
 mkdir -p "$LOG_DIR"
 
+# 检查是否存在 GPU（或 nvidia-smi）
+if ! command -v nvidia-smi &> /dev/null; then
+  echo "[WARN] nvidia-smi 未找到，切换到 CPU 模式运行。"
+  USE_CPU=true
+else
+  gpu_count=$(nvidia-smi -L 2>/dev/null | wc -l)
+  if [ "$gpu_count" -eq 0 ]; then
+    echo "[WARN] 未检测到可用 GPU，切换到 CPU 模式运行。"
+    USE_CPU=true
+  else
+    USE_CPU=false
+  fi
+fi
+
 # ============ 工具函数 ============
 # 获取当前正在运行的后台任务数量
 get_running_jobs() {
@@ -32,6 +46,11 @@ get_running_jobs() {
 
 # 获取显存占用率 < 50% 的 GPU
 get_free_gpu() {
+  if [ "$USE_CPU" = true ]; then
+    echo -1
+    return
+  fi
+
   free_gpu=$(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits | \
     awk -v devices="${device_ids[*]}" '
       BEGIN {
@@ -72,13 +91,17 @@ for seed in $seed_list; do
         sleep 10
       done
 
-      # 获取可用 GPU（占用率 < 50）
-      device_id=$(get_free_gpu)
-      while [ -z "$device_id" ] || [ "$device_id" -lt 0 ]; do
-        echo "[INFO] 无空闲 GPU（<50% 占用率），等待中..."
-        sleep 15
+      # GPU / CPU 选择逻辑
+      if [ "$USE_CPU" = true ]; then
+        device_id="cpu"
+      else
         device_id=$(get_free_gpu)
-      done
+        while [ -z "$device_id" ] || [ "$device_id" -lt 0 ]; do
+          echo "[INFO] 无空闲 GPU（<50% 占用率），等待中..."
+          sleep 15
+          device_id=$(get_free_gpu)
+        done
+      fi
 
       # 动态参数调整
       if (( $(echo "$beta < 50" | bc -l) )); then
@@ -94,7 +117,7 @@ for seed in $seed_list; do
 
       echo "=========================================================="
       echo "实验 #$exp_count"
-      echo "Seed=$seed | beta=$beta | num_res=$numres | GPU=$device_id"
+      echo "Seed=$seed | beta=$beta | num_res=$numres | Device=$device_id"
       echo "alm_L=$alm_L | alm_weight_decay=$alm_weight_decay"
       echo "=========================================================="
 
@@ -121,7 +144,6 @@ for seed in $seed_list; do
       eval "$cmd > $log_file 2>&1 &"
       exp_count=$((exp_count + 1))
 
-      # 稍等以避免GPU争用
       sleep 5
     done
   done
