@@ -12,7 +12,7 @@ os.environ["WANDB_MODE"] = "offline"
 from src.train_utils import set_random_seed, train, parse_params_list
 from src.models import PINN
 sys.path.append('./multiadam')  # Add multiadam to path
-from benchmark import run_multiadam_experiment
+from multiadam.benchmark import run_multiadam_experiment
 
 def main():
     # Parse arguments
