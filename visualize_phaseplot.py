@@ -3,7 +3,8 @@ import matplotlib as mpl
 import numpy as np
 import math
 import os
-import json  # ✅ 新增：用于导出 JSON
+import json
+import argparse
 
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from matplotlib.ticker import StrMethodFormatter
@@ -173,30 +174,55 @@ def plot_2Dphase(phase2D, x_label_list, y_label_list, metric, metric_title, pde,
         json.dump(json_data, f, indent=2)
 
 
-hc = 'alm'
-set_idx = 0
-sample_seed = 0
-show_values = True
+parser = argparse.ArgumentParser()
+parser.add_argument('--hc', type=str, default='none', help='hc method')
+parser.add_argument('--set_idx', type=int, default=0, help='the index of dataset')
+parser.add_argument('--show_values', type=int, default=0, help='show the value')
+args = parser.parse_args()
+
+hc = args.hc
+set_idx = args.set_idx
+show_values = args.show_values
 
 # ✅ 定义所有 PDE 的配置
-pde_configs = {
-    "convection": {
-        "beta_list": [5, 10, 15, 20, 25, 30, 50, 60, 70, 80, 100, 150],
-        "Nf_list": [10, 50, 500, 1000, 2000, 5000, 10000, 15000, 20000, 25000],
-    },
-    "reaction": {
-        "beta_list": [3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-        "Nf_list": [10, 50, 100, 250, 500, 1000, 2000, 5000, 10000, 20000],
-    },
-    "wave": {
-        "beta_list": [0.5, 1, 2, 3, 4, 5, 6],
-        "Nf_list": [50, 100, 250, 500, 1000, 2000, 5000, 10000],
-    },
-    "reaction_diffusion": {
-        "beta_list": [1, 5, 10, 15, 20, 25, 30],
-        "Nf_list": [5, 10, 50, 100, 500, 1000, 2000, 5000, 10000],
-    },
-}
+if hc == 'alm':
+    pde_configs = {
+        "convection": {
+            "beta_list": [5, 10, 15, 20, 25, 30, 50, 60, 70, 80, 100, 150],
+            "Nf_list": [10, 50, 500, 1000, 2000, 5000, 10000, 15000, 20000, 25000],
+        },
+        "reaction": {
+            "beta_list": [3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            "Nf_list": [10, 50, 100, 250, 500, 1000, 2000, 5000, 10000, 20000],
+        },
+        "wave": {
+            "beta_list": [0.5, 1, 2, 3, 4, 5, 6],
+            "Nf_list": [50, 100, 250, 500, 1000, 2000, 5000, 10000],
+        },
+        "reaction_diffusion": {
+            "beta_list": [1, 5, 10, 15, 20, 25, 30],
+            "Nf_list": [5, 10, 50, 100, 500, 1000, 2000, 5000, 10000],
+        },
+    }
+elif hc == 'none':
+    pde_configs = {
+        "convection": {
+            "beta_list": [5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 50, 70, 100, 150],
+            "Nf_list": [10, 50, 100, 150, 200, 250, 500, 1000, 2000, 5000, 10000, 15000, 20000, 25000],
+        },
+        "reaction": {
+            "beta_list": [1, 2, 3, 4, 5, 6, 7, 8, 9,10, 11, 12],
+            "Nf_list": [2, 5, 10, 50, 100, 250, 500, 1000, 2000, 5000, 10000, 20000],
+        },
+        "wave": {
+            "beta_list": [0.01, 0.05, 0.1, 0.5, 1, 2, 3, 4, 5, 6],
+            "Nf_list": [5, 10, 50, 100, 250, 500, 1000, 2000, 5000, 10000],
+        },
+        "reaction_diffusion": {
+            "beta_list": [1, 5, 10, 15, 20, 25, 30],
+            "Nf_list": [5, 10, 50, 100, 500, 1000, 2000, 5000, 10000],
+        },
+    }
 
 # ✅ 你想要绘制的指标
 metric_list = ['training_loss', 'test_error', 'log_hessian_trace', 'log_hessian_eigenvalue', 'cka', 'lmc', 'mc']
