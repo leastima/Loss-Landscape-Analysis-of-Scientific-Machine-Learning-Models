@@ -4,6 +4,11 @@
 
 ### Train Models
 
+Run the command to test the environment for PINN and ALM:
+```bash
+python run_experiment.py --save_path output --pde reaction --pde_params '{"rho":1}' --new_data --save_model --initial_seed 1 --hc none --L 1 --alm_L 100 --alm_beta 1.1 --alm_iter 100 --alm_weight_decay 0 --device 4 --num_res 250
+```
+
 Run the following commands to start training for different PDEs:
 ```bash
 nohup bash sh/pinn/convection.sh > run_convection_pinn.out 2>&1 &
