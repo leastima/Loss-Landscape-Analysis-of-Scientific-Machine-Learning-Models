@@ -102,6 +102,7 @@ def main():
     print("GPU to use: {}".format(experiment_args["device"]))
 
     pde_params = parse_params_list(args.pde_params)
+    print(pde_params)
 
     if experiment_args["pde"] == 'reaction_diffusion':
         folder = os.path.join(
