@@ -48,7 +48,7 @@ nohup bash sh/alm/wave.sh > run_wave_alm.out 2>&1 &
 Important Parameters
 ```bash
 device_ids: CUDA device IDs available for use.
-seednum: Number of random seeds (recommended: 3–5).
+seednum: Number of random seeds (recommended: 5-10).
 MAX_JOBS: Maximum number of concurrent tasks (recommended: 2).
 ```
 

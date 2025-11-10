@@ -10,7 +10,7 @@
 device_ids=(0)   # 可用 GPU 列表
 BETA_list=(5 6 7 8 9 10 15 20 25 30 50 70 100 150)
 numres_list=(10 50 100 150 200 250 500 1000 2000 5000 10000 15000 20000 25000)
-seednum=3
+seednum=5
 save_path="output"
 pde="convection"
 pde_params_template='{"beta":%d}'

@@ -10,7 +10,7 @@
 device_ids=(1)   # 可用 GPU 列表
 rho_list=(1 2 3 4 5 6 7 8 9 10 11 12)
 numres_list=(2 5 10 50 100 250 500 1000 2000 5000 10000 20000)
-seednum=3
+seednum=5
 save_path="output"
 pde="reaction"
 pde_params_template='{"rho":%d}'

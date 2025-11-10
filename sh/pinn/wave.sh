@@ -10,7 +10,7 @@
 device_ids=(2)   # 可用 GPU 列表
 c_list=(0.1 0.5 1 2 3 4 5 6)
 numres_list=(5 10 50 100 250 500 1000 2000 5000 10000)
-seednum=3
+seednum=5
 save_path="output"
 pde="wave"
 pde_params_template='{"beta":2, "c":%g}'
