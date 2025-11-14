@@ -1,0 +1,19 @@
+# Experiment logs and outputs
+logs/
+output/
+wandb/
+*.log
+*.out
+
+# Generated data / model artifacts
+dataset/
+__pycache__/
+*.pyc
+*.pt
+*.pth
+*.ckpt
+*.pkl
+*.npy
+*.npz
+*.h5
+*.onnx
