@@ -1,12 +1,24 @@
 #!/bin/bash
-# filepath: /jumbo/yaoqingyang/kenzhong/PINNacle/parallel_sweep_single.sh
+# Parallel hyperparameter sweep script for PINN training
+# This script distributes training jobs across multiple GPUs
+#
+# Usage: bash parallel_sweep.sh
+# 
+# Configuration:
+#   - Modify the hyperparameter arrays below to customize the sweep
+#   - Set GPUS array to specify which GPUs to use
+#   - Adjust MAX_JOBS_PER_GPU to control GPU utilization
+#   - Models and logs are saved to ./models and ./results directories
 
-source /jumbo/yaoqingyang/kenzhong/pinnacle_env/bin/activate
-cd /jumbo/yaoqingyang/kenzhong/PINNacle
+# Get the directory where this script is located
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-MODEL_SAVE_DIR="/scratch/kenzhong/pinnacle/convection/lbfgs/models"
-mkdir -p "$MODEL_SAVE_DIR"
-echo "Models will be saved to $MODEL_SAVE_DIR"
+# ==================== CONFIGURATION ====================
+# GPU Configuration - specify which GPUs to use
+GPUS=(0) # Default: use only GPU 0. Example: GPUS=(0 1 2 3) to use 4 GPUs
+
+# Maximum number of jobs per GPU (default: 2)
+MAX_JOBS_PER_GPU=2
 
 # Hyperparameter configurations
 betas=(5 6 7 8 9 10 15 20 25 30 50 70 100 150)
@@ -14,14 +26,35 @@ n_collocs=(10 50 100 150 200 250 500 1000 2000 5000 10000 15000 20000 25000)
 model_seeds=(123) # Different model initialization seeds for CKA analysis
 data_seed=42      # Fixed data seed - all models use same training data
 
-# Create output log directory
-OUTPUT_LOG_DIR="/scratch/kenzhong/pinnacle/convection/lbfgs/results"
+# Training method(s) to use
+methods=("multiadam")
+
+# Neural network architecture
+hidden_layers="50*4"
+
+# Learning rate (can be adjusted per method in launch_job function)
+default_lr="1e-3"
+
+# Training iterations
+iterations=20000
+
+# ==================== END CONFIGURATION ====================
+
+# Set up relative paths for model and log storage
+MODEL_SAVE_DIR="${SCRIPT_DIR}/models"
+OUTPUT_LOG_DIR="${SCRIPT_DIR}/results"
+
+mkdir -p "$MODEL_SAVE_DIR"
 mkdir -p "$OUTPUT_LOG_DIR"
-echo "Training logs will be saved to $OUTPUT_LOG_DIR"
+
+echo "Script directory: $SCRIPT_DIR"
+echo "Models will be saved to: $MODEL_SAVE_DIR"
+echo "Training logs will be saved to: $OUTPUT_LOG_DIR"
 
 # Clean up orphaned tracking files at script startup
 echo "Cleaning up orphaned tracking files from previous runs..."
-for tracking_file in /tmp/gpu_*_pid_*; do
+TEMP_DIR="${TMPDIR:-/tmp}"
+for tracking_file in "${TEMP_DIR}"/gpu_*_pid_*; do
   if [ -f "$tracking_file" ]; then
     # Extract PID from filename
     pid=$(echo "$tracking_file" | grep -o "pid_[0-9]*" | sed 's/pid_//')
@@ -36,11 +69,9 @@ for tracking_file in /tmp/gpu_*_pid_*; do
   fi
 done
 
-# GPU Configuration - specify which GPUs to use
-GPUS=(0) # Default: use only GPU 0
+echo "Using GPUs: ${GPUS[@]}"
+echo "Maximum jobs per GPU: $MAX_JOBS_PER_GPU"
 
-methods=("multiadam")
-hidden_layers="50*4"
 pids=()
 
 # Simple GPU tracking array
@@ -66,9 +97,9 @@ is_gpu_free() {
     return 1 # GPU not in our allowed list
   fi
 
-  # Allow up to 2 of our tasks on allowed GPUs, ignore other users
-  if [ "${gpu_jobs[$gpu]}" -ge 2 ]; then
-    return 1 # Already have 1 of our tasks running
+  # Allow up to MAX_JOBS_PER_GPU of our tasks on allowed GPUs, ignore other users
+  if [ "${gpu_jobs[$gpu]}" -ge "$MAX_JOBS_PER_GPU" ]; then
+    return 1 # Already have maximum tasks running
   fi
 
   return 0 # GPU is available for another of our tasks
@@ -92,19 +123,19 @@ launch_job() {
     lr="1e-3"
   fi
 
-  echo "Starting method=$method, beta=$beta, n_colloc=$n_colloc, model_seed=$model_seed on GPU $gpu"
+  echo "Launching job with experiment name: $exp_name"
   echo "Using fixed data_seed=$data_seed for consistent training data"
-  echo "Models will be saved to $MODEL_SAVE_DIR/$exp_name/"
+  echo "Model will be saved to: $MODEL_SAVE_DIR/$exp_name/"
 
   # Launch Python in background with custom model save directory
-  CUDA_VISIBLE_DEVICES=$gpu python benchmark.py \
+  CUDA_VISIBLE_DEVICES=$gpu python "$SCRIPT_DIR/benchmark.py" \
     --method "$method" \
     --name "$exp_name" \
     --beta "$beta" \
     --n_colloc "$n_colloc" \
     --hidden-layers "$hidden_layers" \
     --lr "$lr" \
-    --iter 20000 \
+    --iter "$iterations" \
     --data-seed "$data_seed" \
     --model-seed "$model_seed" \
     --model-save-dir "$MODEL_SAVE_DIR" \
@@ -115,12 +146,12 @@ launch_job() {
   pids+=($pid)
   gpu_jobs[$gpu]=$((gpu_jobs[$gpu] + 1))
 
-  # Create tracking file for this job immediately
-  touch "/tmp/gpu_${gpu}_pid_${pid}"
+  # Create tracking file for this job immediately (using system temp directory)
+  TEMP_DIR="${TMPDIR:-/tmp}"
+  touch "${TEMP_DIR}/gpu_${gpu}_pid_${pid}"
 
-  echo "Launched method=$method, beta=$beta, n_colloc=$n_colloc, model_seed=$model_seed on GPU $gpu (PID $pid)"
-  echo "GPU $gpu now has ${gpu_jobs[$gpu]} jobs"
-  echo "Models will be saved to $MODEL_SAVE_DIR/$exp_name/"
+  echo "Launched job: method=$method, beta=$beta, n_colloc=$n_colloc, model_seed=$model_seed on GPU $gpu (PID $pid)"
+  echo "GPU $gpu now has ${gpu_jobs[$gpu]} active job(s)"
 }
 
 # Function to clean up and update job tracking
@@ -135,11 +166,12 @@ cleanup_jobs() {
       pids+=($pid)
     else
       # Track finished jobs by GPU
+      TEMP_DIR="${TMPDIR:-/tmp}"
       for gpu in "${GPUS[@]}"; do
-        if [ -f "/tmp/gpu_${gpu}_pid_${pid}" ]; then
+        if [ -f "${TEMP_DIR}/gpu_${gpu}_pid_${pid}" ]; then
           gpu_jobs[$gpu]=$((gpu_jobs[$gpu] - 1))
           echo "Process $pid on GPU $gpu finished. Count now ${gpu_jobs[$gpu]}"
-          rm "/tmp/gpu_${gpu}_pid_${pid}"
+          rm "${TEMP_DIR}/gpu_${gpu}_pid_${pid}"
         fi
       done
     fi
@@ -151,8 +183,9 @@ cleanup_jobs() {
 
 # Function to verify and correct GPU counts
 verify_gpu_counts() {
+  TEMP_DIR="${TMPDIR:-/tmp}"
   for gpu in "${GPUS[@]}"; do
-    local actual_count=$(ls -1 /tmp/gpu_${gpu}_pid_* 2>/dev/null | wc -l)
+    local actual_count=$(ls -1 "${TEMP_DIR}"/gpu_${gpu}_pid_* 2>/dev/null | wc -l)
 
     if [ "$actual_count" != "${gpu_jobs[$gpu]}" ]; then
       echo "WARNING: GPU $gpu count mismatch! Counter: ${gpu_jobs[$gpu]}, Files: $actual_count"
