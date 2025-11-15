@@ -16,14 +16,17 @@ plt.rcParams['ytick.labelsize'] = ticks_fontsize
 plt.rcParams['axes.labelsize'] = label_fontsize
 
 # Define parameters - these should match those used in parallel_sweep.sh
-betas = [2, 5, 7, 15, 30, 70]
-n_collocs = [9, 16, 128, 1024, 8192, 16384]
+betas = [5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 50, 70, 100, 150]
+n_collocs = [10, 50, 100, 150, 200, 250, 500, 1000, 2000, 5000, 10000, 15000, 20000, 25000]
 models = ["PINN"]  # We can also include "KAN", "QRes" later
-seeds = [42, 123, 7]  # Seeds used in the sweep
+seeds = [123]  # Seeds used in the sweep
 initial_region = 1e-5  # Current sweep only used 1e-5
 sample_num = 1  # Current sweep only used 1
-log_dir = "/scratch/kenzhong/RoPINN/ropinn_runs"
-result_dir = "/scratch/kenzhong/RoPINN/ropinn_results"
+
+# Get script directory for relative paths
+script_dir = os.path.dirname(os.path.abspath(__file__))
+log_dir = os.path.join(script_dir, "scratch", "ropinn_runs")
+result_dir = os.path.join(script_dir, "results")
 
 # Create results directory if it doesn't exist
 os.makedirs(result_dir, exist_ok=True)

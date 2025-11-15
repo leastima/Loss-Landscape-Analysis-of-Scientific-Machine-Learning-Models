@@ -6,13 +6,12 @@ import os
 from matplotlib.colors import Normalize, LogNorm
 
 # Define parameters
-n_collocs = [2, 16, 128, 1024, 8192, 16384]
-betas = [2, 5, 7, 15, 30, 70]
-# method = "multiadam"  # Only MultiAdam
-method = "lbfgs"  # Only MultiAdam
+betas = [5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 50, 70, 100, 150]
+n_collocs = [10, 50, 100, 150, 200, 250, 500, 1000, 2000, 5000, 10000, 15000, 20000, 25000]
+method = "multiadam"  # Only MultiAdam
 seeds = [123]  # Seeds used in the sweep
 # seeds = [123, 234, 345, 456, 567]  # Seeds used in the sweep
-log_dir = "/scratch/kenzhong/pinnacle/convection/lbfgs/results"
+log_dir = "/scratch/kenzhong/pinnacle/convection/multiadam/results"
 
 # Helper function for robust normalization
 def get_robust_norm(data, log_scale=False, percentile_low=5, percentile_high=95):
