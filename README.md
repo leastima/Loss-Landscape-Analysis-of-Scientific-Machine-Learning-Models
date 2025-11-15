@@ -4,9 +4,10 @@ This repository contains code for analyzing the loss landscape of Physics-Inform
 
 ## Overview
 
-This project integrates two main components:
+This project integrates three main components:
 1. **Original PINN implementation** - For analyzing loss landscapes and comparing various optimizers
 2. **MultiAdam benchmark** - MultiAdam optimizer designed for multi-objective PDE problems
+3. **RoPINN** - Region optimization for Physics-Informed Neural Networks
 
 ## Installation
 
@@ -91,6 +92,129 @@ Important Parameters
 pde_configs: x and y values
 show_values: show value or not
 ```
+
+## RoPINN Experiment
+
+### Overview
+
+RoPINN (Region-Optimized Physics-Informed Neural Networks) implements adaptive region optimization for PINNs to improve training efficiency and accuracy across different problem scales and complexities.
+
+### Running Region Optimization Experiments
+
+#### Single Experiment
+
+Run a single region optimization experiment:
+
+```bash
+cd RoPINN
+
+python convection_region_optimization.py \
+    --model PINN \
+    --device cuda:0 \
+    --beta 5 \
+    --n_colloc 1000 \
+    --seed 123 \
+    --initial_region 1e-5 \
+    --sample_num 1 \
+    --past_iterations 5
+```
+
+#### Parallel Sweep
+
+Run a comprehensive parameter sweep across multiple GPUs:
+
+```bash
+cd RoPINN
+
+# Edit parallel_sweep.sh to configure:
+# - AVAILABLE_GPUS: List of GPU IDs to use
+# - MAX_JOBS_PER_GPU: Maximum concurrent jobs per GPU (default: 2)
+# - Parameter grids: betas, n_collocs, models, seeds
+
+bash parallel_sweep.sh
+```
+
+Important Configuration in `parallel_sweep.sh`:
+```bash
+# Specify GPUs to use
+AVAILABLE_GPUS=(0 1)
+
+# Maximum jobs per GPU
+MAX_JOBS_PER_GPU=2
+
+# Parameter sweep grids
+betas=(5 6 7 8 9 10 15 20 25 30 50 70 100 150)
+n_collocs=(10 50 100 150 200 250 500 1000 2000 5000 10000 15000 20000 25000)
+models=("PINN")  # Can add "KAN", "QRes"
+seeds=(123)      # Random seeds for statistical robustness
+initial_regions=(1e-5)
+sample_nums=(1)
+```
+
+### Visualizing Results
+
+After running the sweep, visualize the results with heatmaps:
+
+```bash
+cd RoPINN
+
+python plot_sweep_seeds.py
+```
+
+This generates:
+- `results/PINN_grid_study_training_loss.pdf` - Heatmap of training loss across β and collocation points
+- `results/PINN_grid_study_test_error.pdf` - Heatmap of relative L2 error across parameters
+
+### Key Parameters
+
+| Argument | Description | Default |
+|----------|-------------|---------|
+| `--model` | Model type (PINN, KAN, QRes) | PINN |
+| `--device` | GPU device | cuda:0 |
+| `--beta` | Convection coefficient | 5 |
+| `--n_colloc` | Number of collocation points | 1000 |
+| `--seed` | Random seed | 123 |
+| `--initial_region` | Initial region size | 1e-5 |
+| `--sample_num` | Number of samples | 1 |
+| `--past_iterations` | Past iterations to track | 5 |
+
+### Output Structure
+
+```
+RoPINN/
+├── scratch/
+│   └── ropinn_runs/
+│       ├── PINN_b5_n1000_s123_ir1e-5_sn1.out
+│       ├── PINN_b10_n5000_s123_ir1e-5_sn1.out
+│       └── ...
+├── results/
+│   ├── PINN_grid_study_training_loss.pdf
+│   └── PINN_grid_study_test_error.pdf
+```
+
+### Monitoring Progress
+
+```bash
+# Check running experiments
+ps aux | grep convection_region_optimization
+
+# Monitor GPU usage
+watch -n 2 gpustat
+
+# View specific experiment log
+tail -f RoPINN/scratch/ropinn_runs/PINN_b5_n1000_s123_ir1e-5_sn1.out
+
+# Count completed experiments
+ls -1 RoPINN/scratch/ropinn_runs/*.out | wc -l
+```
+
+### Features
+
+1. **Automatic GPU Management**: The parallel sweep script intelligently manages GPU resources, distributing jobs across available GPUs
+2. **Robust Execution**: Includes retry logic and job tracking to ensure all configurations complete
+3. **Relative Paths**: All paths are relative to the script directory for easy distribution
+4. **Statistical Analysis**: Supports multiple seeds for robust statistical analysis
+5. **Comprehensive Visualization**: Automated heatmap generation for training loss and test error
 
 
 ## Running Experiments
