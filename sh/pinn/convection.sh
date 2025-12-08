@@ -116,6 +116,11 @@ for seed in $seed_list; do
       # 构造 PDE 参数 JSON
       pde_params=$(printf "$pde_params_template" "$beta")
 
+      if [[ "$opt" == "lbgfs" ]]; then
+        history_size=100
+        opt_params="{\"history_size\":$history_size}"
+      fi
+
       echo "=========================================================="
       echo "实验 #$exp_count"
       echo "Seed=$seed | beta=$beta | num_res=$numres | Device=$device_id"
@@ -128,6 +133,7 @@ for seed in $seed_list; do
         --pde $pde \
         --pde_params '$pde_params' \
         --opt $opt \
+        --opt_params '$opt_params'
         --new_data \
         --save_model \
         --initial_seed $seed \
