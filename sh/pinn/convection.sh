@@ -133,7 +133,7 @@ for seed in $seed_list; do
         --pde $pde \
         --pde_params '$pde_params' \
         --opt $opt \
-        --opt_params '$opt_params'
+        --opt_params '$opt_params' \
         --new_data \
         --save_model \
         --initial_seed $seed \
