@@ -14,6 +14,7 @@ seednum=5
 save_path="output"
 pde="convection"
 pde_params_template='{"beta":%d}'
+opt="lbfgs"
 hc="none"
 
 # 固定 ALM 参数
