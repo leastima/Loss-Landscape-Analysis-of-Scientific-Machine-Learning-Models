@@ -127,6 +127,7 @@ for seed in $seed_list; do
         --save_path $save_path \
         --pde $pde \
         --pde_params '$pde_params' \
+        --opt $opt \
         --new_data \
         --save_model \
         --initial_seed $seed \
