@@ -14,7 +14,7 @@ seednum=5
 save_path="output"
 pde="convection"
 pde_params_template='{"beta":%d}'
-opt="lbfgs"
+opt="lbfgs"  # Options: lbfgs, adam_lbfgs, adam_lbfgs_nncg
 hc="none"
 
 # 固定 ALM 参数
@@ -24,6 +24,16 @@ alm_iter=50
 MAX_JOBS=2      # 最多同时运行的任务数
 LOG_DIR="logs"
 mkdir -p "$LOG_DIR"
+
+# ============ Optimizer Parameter Defaults ============
+# Standard values for consistency across all LBFGS-based optimizers
+LBFGS_LR=1.0
+LBFGS_HISTORY_SIZE=100
+LBFGS_MAX_ITER=50
+ADAM_LR=1e-3
+ADAM_SWITCH_EPOCH=5000  # For Adam+LBFGS
+LBFGS_SWITCH_EPOCH=10000  # For Adam+LBFGS+NNCG
+NNCG_SWITCH_EPOCH=15000   # For Adam+LBFGS+NNCG
 
 # 检查是否存在 GPU（或 nvidia-smi）
 if ! command -v nvidia-smi &> /dev/null; then
@@ -116,9 +126,15 @@ for seed in $seed_list; do
       # 构造 PDE 参数 JSON
       pde_params=$(printf "$pde_params_template" "$beta")
 
-      if [[ "$opt" == "lbgfs" ]]; then
-        history_size=100
-        opt_params="{\"history_size\":$history_size}"
+      # 设置优化器参数 (显式指定以保证一致性和可重复性)
+      if [[ "$opt" == "lbfgs" ]]; then
+        opt_params="{\"lr\":$LBFGS_LR,\"history_size\":$LBFGS_HISTORY_SIZE,\"max_iter\":$LBFGS_MAX_ITER}"
+      elif [[ "$opt" == "adam_lbfgs" ]]; then
+        opt_params="{\"switch_epochs\":$ADAM_SWITCH_EPOCH,\"adam_lr\":$ADAM_LR,\"lbfgs_lr\":$LBFGS_LR,\"lbfgs_history_size\":$LBFGS_HISTORY_SIZE,\"lbfgs_max_iter\":$LBFGS_MAX_ITER}"
+      elif [[ "$opt" == "adam_lbfgs_nncg" ]]; then
+        opt_params="{\"switch_epochs\":$ADAM_SWITCH_EPOCH,\"adam_lr\":$ADAM_LR,\"lbfgs_history_size\":$LBFGS_HISTORY_SIZE,\"lbfgs_max_iter\":$LBFGS_MAX_ITER,\"switch_epoch_lbfgs\":$LBFGS_SWITCH_EPOCH,\"switch_epoch_nncg\":$NNCG_SWITCH_EPOCH,\"precond_update_freq\":100,\"nncg_rank\":50,\"nncg_mu\":0.01,\"nncg_cg_tol\":1e-5,\"nncg_use_double\":false,\"nncg_dynamic_damping\":true,\"nncg_verbose\":true}"
+      else
+        opt_params="{}"
       fi
 
       echo "=========================================================="

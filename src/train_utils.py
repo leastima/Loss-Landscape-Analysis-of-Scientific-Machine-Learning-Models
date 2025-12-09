@@ -598,6 +598,15 @@ def parse_params_list(params_list):
     if params_list is None:
         return {}
 
+    # Handle case where params_list is a list (from nargs='+')
+    if isinstance(params_list, list):
+        # If it's a list with one element, use that element
+        if len(params_list) == 1:
+            params_list = params_list[0]
+        else:
+            # If multiple elements, join them with space (legacy format)
+            params_list = ' '.join(params_list)
+    
     params_dict = json.loads(params_list)
     return params_dict
 

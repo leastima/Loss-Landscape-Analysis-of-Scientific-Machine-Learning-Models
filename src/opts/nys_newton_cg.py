@@ -64,7 +64,7 @@ class NysNewtonCG(Optimizer):
         This optimizer doesn't support per-parameter options and parameter
         groups (there can be only one).
 
-    NOTE: This optimizer is currently a beta version. 
+    TODO: This optimizer is currently a beta version. 
 
     Our implementation is inspired by the PyTorch implementation of `L-BFGS 
     <https://pytorch.org/docs/stable/_modules/torch/optim/lbfgs.html#LBFGS>`.
@@ -80,28 +80,39 @@ class NysNewtonCG(Optimizer):
             parameter groups
         lr (float, optional): learning rate (default: 1.0)
         rank (int, optional): rank of the Nyström approximation (default: 10)
-        mu (float, optional): damping parameter (default: 1e-4)
+        mu (float, optional): damping parameter (default: 0.01)
         chunk_size (int, optional): number of Hessian-vector products to be computed in parallel (default: 1)
-        cg_tol (float, optional): tolerance for PCG (default: 1e-16)
+        cg_tol (float, optional): tolerance for PCG (default: 1e-5)
         cg_max_iters (int, optional): maximum number of PCG iterations (default: 1000)
         line_search_fn (str, optional): either 'armijo' or None (default: None)
         verbose (bool, optional): verbosity (default: False)
+        use_double (bool, optional): use float64 precision for better numerical stability (default: False)
+        dynamic_damping (bool, optional): automatically increase mu when encountering numerical issues (default: True)
+        max_mu (float, optional): maximum value for mu when using dynamic damping (default: 1e2)
+        jitter_factor (float, optional): relative jitter to add to diagonal for numerical stability (default: 1e-6)
     
     """
-    def __init__(self, params, lr=1.0, rank=10, mu=1e-4, chunk_size=1,
-                 cg_tol=1e-16, cg_max_iters=1000, line_search_fn=None, verbose=False):
+    def __init__(self, params, lr=1.0, rank=10, mu=0.01, chunk_size=1,
+                 cg_tol=1e-5, cg_max_iters=1000, line_search_fn=None, verbose=False,
+                 use_double=False, dynamic_damping=True, max_mu=1e2, jitter_factor=1e-6):
         defaults = dict(lr=lr, rank=rank, chunk_size=chunk_size, mu=mu, cg_tol=cg_tol,
                         cg_max_iters=cg_max_iters, line_search_fn=line_search_fn)
         self.rank = rank
         self.mu = mu
+        self.initial_mu = mu  # Store initial mu for dynamic damping
         self.chunk_size = chunk_size
         self.cg_tol = cg_tol
         self.cg_max_iters = cg_max_iters
         self.line_search_fn = line_search_fn
         self.verbose = verbose
+        self.use_double = use_double
+        self.dynamic_damping = dynamic_damping
+        self.max_mu = max_mu
+        self.jitter_factor = jitter_factor
         self.U = None
         self.S = None
         self.n_iters = 0
+        self.cholesky_failures = 0  # Track failures for diagnostics
         super(NysNewtonCG, self).__init__(params, defaults)
 
         if len(self.param_groups) > 1:
@@ -180,7 +191,7 @@ class NysNewtonCG(Optimizer):
         return loss, g
 
     def update_preconditioner(self, grad_tuple):
-        """Update the Nystrom approximation of the Hessian.
+        """Update the Nystrom approximation of the Hessian with robust error handling.
 
         Args:
             grad_tuple (tuple): tuple of Tensors containing the gradients of the loss w.r.t. the parameters. 
@@ -191,52 +202,134 @@ class NysNewtonCG(Optimizer):
         gradsH = torch.cat([gradient.view(-1)
                            for gradient in grad_tuple if gradient is not None])
 
+        # Use double precision if requested
+        if self.use_double and gradsH.dtype != torch.float64:
+            gradsH = gradsH.double()
+
         # Generate test matrix (NOTE: This is transposed test matrix)
         p = gradsH.shape[0]
-        Phi = torch.randn(
-            (self.rank, p), device=gradsH.device) / (p ** 0.5)
+        dtype = torch.float64 if self.use_double else gradsH.dtype
+        Phi = torch.randn((self.rank, p), device=gradsH.device, dtype=dtype) / (p ** 0.5)
         Phi = torch.linalg.qr(Phi.t(), mode='reduced')[0].t()
 
         Y = self._hvp_vmap(gradsH, self._params_list)(Phi)
 
-        # Calculate shift
-        shift = torch.finfo(Y.dtype).eps
+        # Calculate initial shift based on machine precision
+        base_shift = torch.finfo(Y.dtype).eps
+        shift = base_shift
         Y_shifted = Y + shift * Phi
 
         # Calculate Phi^T * H * Phi (w/ shift) for Cholesky
         choleskytarget = torch.mm(Y_shifted, Phi.t())
+        
+        # Check symmetry (for debugging)
+        if self.verbose:
+            symmetry_error = torch.norm(choleskytarget - choleskytarget.T, p='fro')
+            print(f'Symmetry check: Frobenius norm of choleskytarget - choleskytarget.T = {symmetry_error}')
+        
+        # Force symmetry to handle numerical errors
+        choleskytarget = (choleskytarget + choleskytarget.T) / 2
 
-        # Perform Cholesky, if fails, do eigendecomposition
-        # The new shift is the abs of smallest eigenvalue (negative) plus the original shift
-        try:
-            C = torch.linalg.cholesky(choleskytarget)
-        except:
-            # eigendecomposition, eigenvalues and eigenvector matrix
-            eigs, eigvectors = torch.linalg.eigh(choleskytarget)
-            shift = shift + torch.abs(torch.min(eigs))
-            # add shift to eigenvalues
-            eigs = eigs + shift
-            # put back the matrix for Cholesky by eigenvector * eigenvalues after shift * eigenvector^T
-            C = torch.linalg.cholesky(
-                torch.mm(eigvectors, torch.mm(torch.diag(eigs), eigvectors.T)))
+        # Attempt Cholesky with progressive fallback strategies
+        C = None
+        attempt = 0
+        max_attempts = 5
+        
+        while C is None and attempt < max_attempts:
+            try:
+                if attempt == 0:
+                    # First attempt: standard Cholesky
+                    C = torch.linalg.cholesky(choleskytarget)
+                else:
+                    # Subsequent attempts: add more damping
+                    if self.verbose:
+                        print(f"Cholesky attempt {attempt}: Adding jitter...")
+                    
+                    # Compute eigenvalues to diagnose the issue
+                    eigs = torch.linalg.eigvalsh(choleskytarget)
+                    min_eig = eigs[0]
+                    
+                    if self.verbose:
+                        print(f"Minimum eigenvalue: {min_eig}, Maximum eigenvalue: {eigs[-1]}")
+                        print(f"Condition number estimate: {eigs[-1] / max(eigs[0], 1e-16)}")
+                    
+                    # Calculate adaptive jitter
+                    if min_eig <= 0:
+                        # Add enough to make all eigenvalues positive
+                        adaptive_jitter = torch.abs(min_eig) + base_shift + self.jitter_factor * eigs[-1]
+                    else:
+                        # Even if positive, may need more for numerical stability
+                        adaptive_jitter = self.jitter_factor * eigs[-1] * (10 ** attempt)
+                    
+                    if self.verbose:
+                        print(f"Adding jitter: {adaptive_jitter}")
+                    
+                    jitter = adaptive_jitter * torch.eye(choleskytarget.shape[0], 
+                                                         device=choleskytarget.device, 
+                                                         dtype=choleskytarget.dtype)
+                    choleskytarget_jittered = choleskytarget + jitter
+                    shift = shift + adaptive_jitter  # Update total shift
+                    
+                    C = torch.linalg.cholesky(choleskytarget_jittered)
+                    
+            except torch.linalg.LinAlgError as e:
+                attempt += 1
+                self.cholesky_failures += 1
+                
+                if attempt >= max_attempts:
+                    # Final fallback: use eigendecomposition with clipped eigenvalues
+                    if self.verbose:
+                        print(f"All Cholesky attempts failed. Using eigendecomposition fallback.")
+                    
+                    eigs, eigvectors = torch.linalg.eigh(choleskytarget)
+                    
+                    # Clip negative eigenvalues and add margin
+                    min_eig = torch.min(eigs)
+                    if min_eig <= 0:
+                        eig_shift = torch.abs(min_eig) + base_shift + self.jitter_factor * torch.max(eigs)
+                    else:
+                        eig_shift = self.jitter_factor * torch.max(eigs)
+                    
+                    eigs_shifted = torch.clamp(eigs + eig_shift, min=base_shift)
+                    shift = shift + eig_shift
+                    
+                    if self.verbose:
+                        print(f"Eigenvalue shift applied: {eig_shift}")
+                        print(f"Shifted eigenvalues range: [{torch.min(eigs_shifted)}, {torch.max(eigs_shifted)}]")
+                    
+                    # Reconstruct with positive eigenvalues
+                    choleskytarget_fixed = eigvectors @ torch.diag(eigs_shifted) @ eigvectors.T
+                    C = torch.linalg.cholesky(choleskytarget_fixed)
+                    
+                    # Optionally increase mu for future iterations if dynamic damping is enabled
+                    if self.dynamic_damping and self.mu < self.max_mu:
+                        old_mu = self.mu
+                        self.mu = min(self.mu * 10, self.max_mu)
+                        if self.verbose:
+                            print(f"Dynamic damping: Increased mu from {old_mu} to {self.mu}")
 
+        # Solve triangular system
         try:
-            B = torch.linalg.solve_triangular(
-                C, Y_shifted, upper=False, left=True)
-        # temporary fix for issue @ https://github.com/pytorch/pytorch/issues/97211
+            B = torch.linalg.solve_triangular(C, Y_shifted, upper=False, left=True)
         except:
-            B = torch.linalg.solve_triangular(C.to('cpu'), Y_shifted.to(
-                'cpu'), upper=False, left=True).to(C.device)
+            # Fallback for numerical issues (PyTorch bug workaround)
+            if self.verbose:
+                print("Warning: solve_triangular failed, using CPU fallback")
+            B = torch.linalg.solve_triangular(C.to('cpu'), Y_shifted.to('cpu'), 
+                                             upper=False, left=True).to(C.device)
             
         # B = V * S * U^T b/c we have been using transposed sketch
         _, S, UT = torch.linalg.svd(B, full_matrices=False)
         self.U = UT.t()
-        self.S = torch.max(torch.square(S) - shift, torch.tensor(0.0))
+        self.S = torch.clamp(torch.square(S) - shift, min=0.0)
 
         self.rho = self.S[-1]
 
         if self.verbose:
             print(f'Approximate eigenvalues = {self.S}')
+            if torch.any(self.S < 1e-10):
+                print(f"Warning: Very small eigenvalues detected. Minimum: {torch.min(self.S)}")
+            print(f"Condition number of preconditioner: {self.S[0] / max(self.S[-1], 1e-16)}")
 
     def _hvp_vmap(self, grad_params, params):
         return vmap(lambda v: self._hvp(grad_params, params, v), in_dims=0, chunk_size=self.chunk_size)
@@ -270,3 +363,30 @@ class NysNewtonCG(Optimizer):
         for p, pdata in zip(self._params, params_data):
             # Replace the .data attribute of the tensor
             p.data = pdata.data
+
+    def get_diagnostics(self):
+        """Get diagnostic information about the optimizer state.
+        
+        Returns:
+            dict: Dictionary containing diagnostic information
+        """
+        diagnostics = {
+            'current_mu': self.mu,
+            'initial_mu': self.initial_mu,
+            'cholesky_failures': self.cholesky_failures,
+            'n_iters': self.n_iters,
+        }
+        
+        if self.S is not None:
+            diagnostics['eigenvalues'] = self.S.detach().cpu().numpy().tolist()
+            diagnostics['condition_number'] = (self.S[0] / max(self.S[-1], 1e-16)).item()
+            diagnostics['min_eigenvalue'] = self.S[-1].item()
+            diagnostics['max_eigenvalue'] = self.S[0].item()
+        
+        return diagnostics
+    
+    def reset_damping(self):
+        """Reset damping parameter to initial value."""
+        self.mu = self.initial_mu
+        if self.verbose:
+            print(f"Reset mu to initial value: {self.mu}")
