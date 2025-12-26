@@ -26,23 +26,29 @@ done
 pdes=("convection")            # Focus on convection equation for beta parameter
 optimizers=("lbfgs" "adam_lbfgs" "adam_lbfgs_nncg") # Options: lbfgs, adam_lbfgs, adam_lbfgs_nncg
 
-seeds=(123 234 345)  # Multiple seeds for statistical significance
-betas=(5 30)
-n_collocs=(10000 20000)
+# seeds=(123)  # Multiple seeds for statistical significance
+# betas=(30)
+# n_collocs=(20000)
 
 # ============ Optimizer Parameter Defaults ============
-# Standard values for consistency across all LBFGS-based optimizers
+# Standard values matching original paper/repo settings
+# NOTE: LBFGS does ~20 function evaluations per epoch due to line search,
+#       so it needs MUCH fewer epochs than Adam for same computational budget
 LBFGS_LR=1.0
 LBFGS_HISTORY_SIZE=100
-LBFGS_MAX_ITER=50
-LBFGS_MAX_EVAL=75  # Typically 1.5x max_iter
+LBFGS_MAX_ITER=20  # PyTorch default - each epoch does ~20 function evaluations
 ADAM_LR=1e-3
-ADAM_SWITCH_EPOCH=5000  # For Adam+LBFGS and Adam+LBFGS+NNCG
-LBFGS_SWITCH_EPOCH=10000  # For Adam+LBFGS+NNCG
-NNCG_SWITCH_EPOCH=15000   # For Adam+LBFGS+NNCG
-# seeds=(123 234 345) # Single seed for testing
-# betas=(5 6 7 8 9 10 15 20 25 30 50 70 100 150)
-# n_collocs=(10 50 100 150 200 250 500 1000 2000 5000 10000 15000 20000 25000)
+ADAM_SWITCH_EPOCH=1000  # For Adam+LBFGS and Adam+LBFGS+NNCG
+LBFGS_SWITCH_EPOCH=2000  # For Adam+LBFGS+NNCG
+NNCG_SWITCH_EPOCH=3000   # For Adam+LBFGS+NNCG
+
+# Epoch settings for fair comparison (similar computational budget)
+EPOCHS_LBFGS=2000        # LBFGS only
+EPOCHS_ADAM_LBFGS=3000   # Adam (0-1k) + LBFGS (1k-3k)
+EPOCHS_ADAM_LBFGS_NNCG=5000  # Adam (0-1k) + LBFGS (1k-2k) + NNCG (2k-5k)
+seeds=(123 234 345) # Single seed for testing
+betas=(5 6 7 8 9 10 15 20 25 30 50 70 100 150)
+n_collocs=(10 50 100 150 200 250 500 1000 2000 5000 10000 15000 20000 25000)
 
 num_layers=4
 num_neurons=50
@@ -53,7 +59,7 @@ wandb_project="pinn_multiadam_sweep"
 
 # ==========================================
 # SPECIFY WHICH GPUS TO USE HERE
-available_gpus=(2 3 4 5 6 7)
+available_gpus=(0 1 3 4 5 6 7)
 # ==========================================
 
 # Output directory
@@ -90,6 +96,18 @@ launch_job() {
   local beta=$4
   local num_res=$5
   local gpu=$6
+  
+  # Set epochs based on optimizer (LBFGS does more work per epoch)
+  local opt_epochs
+  if [[ "$opt" == "lbfgs" ]]; then
+    opt_epochs=$EPOCHS_LBFGS
+  elif [[ "$opt" == "adam_lbfgs" ]]; then
+    opt_epochs=$EPOCHS_ADAM_LBFGS
+  elif [[ "$opt" == "adam_lbfgs_nncg" ]]; then
+    opt_epochs=$EPOCHS_ADAM_LBFGS_NNCG
+  else
+    opt_epochs=$epochs  # Fallback to default
+  fi
 
   # Set PDE parameters based on PDE type - JSON format
   local pde_params=""
@@ -103,13 +121,14 @@ launch_job() {
 
   # Determine optimizer parameters - JSON format
   # Using consistent LBFGS parameters across all variants for fair comparison
+  # Note: max_iter defaults to 20 in PyTorch LBFGS (not specified = use default)
   local opt_params=""
   if [[ "$opt" == "adam_lbfgs_nncg" ]]; then
-    opt_params="{\"switch_epochs\":$ADAM_SWITCH_EPOCH,\"adam_lr\":$ADAM_LR,\"lbfgs_lr\":$LBFGS_LR,\"lbfgs_history_size\":$LBFGS_HISTORY_SIZE,\"lbfgs_max_iter\":$LBFGS_MAX_ITER,\"switch_epoch_lbfgs\":$LBFGS_SWITCH_EPOCH,\"switch_epoch_nncg\":$NNCG_SWITCH_EPOCH,\"precond_update_freq\":100,\"nncg_rank\":50,\"nncg_mu\":0.01,\"nncg_cg_tol\":1e-5,\"nncg_use_double\":false,\"nncg_dynamic_damping\":true,\"nncg_verbose\":true}"
+    opt_params="{\"switch_epochs\":$ADAM_SWITCH_EPOCH,\"adam_lr\":$ADAM_LR,\"lbfgs_lr\":$LBFGS_LR,\"lbfgs_history_size\":$LBFGS_HISTORY_SIZE,\"switch_epoch_lbfgs\":$LBFGS_SWITCH_EPOCH,\"switch_epoch_nncg\":$NNCG_SWITCH_EPOCH,\"precond_update_freq\":100,\"nncg_rank\":50,\"nncg_mu\":0.01,\"nncg_cg_tol\":1e-5,\"nncg_use_double\":false,\"nncg_dynamic_damping\":true,\"nncg_verbose\":true}"
   elif [[ "$opt" == "adam_lbfgs" ]]; then
-    opt_params="{\"switch_epochs\":$ADAM_SWITCH_EPOCH,\"adam_lr\":$ADAM_LR,\"lbfgs_lr\":$LBFGS_LR,\"lbfgs_history_size\":$LBFGS_HISTORY_SIZE,\"lbfgs_max_iter\":$LBFGS_MAX_ITER}"
+    opt_params="{\"switch_epochs\":$ADAM_SWITCH_EPOCH,\"adam_lr\":$ADAM_LR,\"lbfgs_lr\":$LBFGS_LR,\"lbfgs_history_size\":$LBFGS_HISTORY_SIZE}"
   elif [[ "$opt" == "lbfgs" ]]; then
-    opt_params="{\"lr\":$LBFGS_LR,\"history_size\":$LBFGS_HISTORY_SIZE,\"max_iter\":$LBFGS_MAX_ITER,\"max_eval\":$LBFGS_MAX_EVAL}"
+    opt_params="{\"lr\":$LBFGS_LR,\"history_size\":$LBFGS_HISTORY_SIZE}"
   elif [[ "$opt" == "adam" ]]; then
     opt_params="{\"lr\":$ADAM_LR,\"weight_decay\":0.0}"
   elif [[ "$opt" == "multiadam" ]]; then
@@ -125,7 +144,8 @@ launch_job() {
   mkdir -p "${OUTPUT_DIR}/${pde}/results"
 
   # Launch experiment - use eval to properly handle quoted JSON strings
-  eval "WANDB_MODE=offline CUDA_VISIBLE_DEVICES=$gpu python run_experiment.py \
+  # Use python -u for unbuffered output so logs appear immediately
+  eval "WANDB_MODE=offline CUDA_VISIBLE_DEVICES=$gpu python -u run_experiment.py \
     --initial_seed $seed \
     --pde $pde \
     --pde_params '$pde_params' \
@@ -137,7 +157,7 @@ launch_job() {
     --num_x $num_x \
     --num_t $num_t \
     --num_res $num_res \
-    --epochs $epochs \
+    --epochs $opt_epochs \
     --wandb_project $wandb_project \
     --device 0 \
     --save_path ${OUTPUT_DIR}/${pde}/models \

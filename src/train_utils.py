@@ -669,7 +669,8 @@ def get_log_times(opt, log_freq, num_epochs):
         # Get times up to opt.switch_epoch2 (possibly including opt.switch_epoch2), starting at opt.switch_epoch1 (L-BFGS)
         log_times += list(range(opt.switch_epoch1, opt.switch_epoch2, 1))
         # Get times up to num_epochs (possibly including num_epochs), starting at opt.switch_epoch2 (NNCG/GD)
-        log_times += list(range(opt.switch_epoch2 + log_freq - 1, num_epochs, log_freq))
+        # Ensure switch_epoch2 is included!
+        log_times += list(range(opt.switch_epoch2, num_epochs, log_freq))
     elif isinstance(opt, Adam_LBFGS):
         # Get times up to opt.switch_epochs[0], starting at log_freq (Adam)
         log_times = list(range(log_freq - 1, opt.switch_epochs[0], log_freq))
@@ -967,11 +968,39 @@ def train(model,
             record['Hessian/trace'].append(trace)
             record['Hessian/top_eigenvalue'].append(top_eigenvalue[0])
 
-            if (i + 1) % 100 == 0:
+            # Print detailed metrics at switch points and every 100 epochs
+            # Check if this is a switch point for special marking
+            is_switch_point = False
+            if isinstance(opt, Adam_LBFGS_NNCG):
+                is_switch_point = (i == opt.switch_epoch1 or i == opt.switch_epoch2)
+            elif isinstance(opt, Adam_LBFGS):
+                is_switch_point = (i in opt.switch_epochs)
+            elif isinstance(opt, Adam_LBFGS_GD):
+                is_switch_point = (i == opt.switch_epoch1 or i == opt.switch_epoch2)
+            
+            # Print every 100 epochs or at switch points
+            if (i + 1) % 100 == 0 or is_switch_point:
+                # Compute Train/Test L2 errors for better tracking
+                with torch.no_grad():
+                    predictions = torch.vstack(predict(x, t, model)).cpu().detach().numpy()
+                targets = get_ref_solutions(pde_name, pde_coefs, x, t, data_params)
+                train_l2re = l2_relative_error(predictions, targets)
+                
+                n_x_test = int((n_x - 1) / 2) + 1
+                n_t_test = n_t
+                x_test, t_test, data_params_test = get_data(x_range, t_range, n_x_test, n_t_test, random=False, device=device)
+                with torch.no_grad():
+                    predictions = torch.vstack(predict(x_test, t_test, model)).cpu().detach().numpy()
+                targets = get_ref_solutions(pde_name, pde_coefs, x_test, t_test, data_params_test)
+                test_l2re = l2_relative_error(predictions, targets)
+                
+                # Add marker for switch points
+                marker = " [SWITCH]" if is_switch_point else ""
                 print(
-                    'epoch %d, loss: %.5e, Hessian trace: %.5e, Hessian top eigenvalue: %.5e' % (
-                    i + 1, loss.item(), trace, top_eigenvalue[0])
+                    'epoch %d, loss: %.5e, Hessian trace: %.5e, Hessian top eigenvalue: %.5e, Train_L2: %.4f, Test_L2: %.4f%s' % (
+                    i + 1, loss.item(), trace, top_eigenvalue[0], train_l2re, test_l2re, marker)
                 )
+                wandb.log({'train/l2re_log': train_l2re, 'test/l2re_log': test_l2re}, commit=False)
 
     # post train
     if 'alm' in hc:
