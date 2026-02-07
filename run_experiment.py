@@ -21,7 +21,7 @@ def main():
     parser.add_argument('--pde', type=str,
                         default='convection', help='PDE type')
     parser.add_argument('--pde_params', type=str,
-                        default=None, help='PDE coefficients')
+                        default='{"beta":30}', help='PDE coefficients')
     parser.add_argument('--opt', type=str, default='lbfgs',
                         help='optimizer to use')
     parser.add_argument('--opt_params', nargs='+', type=str,
@@ -56,6 +56,8 @@ def main():
     parser.add_argument('--alm_iter', type=float, default=10, help='hc method')
     parser.add_argument('--alm_hc', type=int, default=0b11110, help='hc method')
     parser.add_argument('--alm_weight_decay', type=float, default=0, help='hc method')
+
+    parser.add_argument('--cl', action="store_true", help='whether to create a new training set')
 
     # Extract arguments from parser
     args = parser.parse_args()
@@ -261,6 +263,7 @@ def main():
                       sample_seed=args.set_idx,
                       initial_seed=args.initial_seed,
                       hc=args.hc,
+                      cl=args.cl,
                       L=args.L, alm_L=args.alm_L, alm_beta=args.alm_beta, alm_iter=args.alm_iter, alm_mu=args.alm_mu,
                       alm_hc=args.alm_hc, weight_decay=args.alm_weight_decay
                       )

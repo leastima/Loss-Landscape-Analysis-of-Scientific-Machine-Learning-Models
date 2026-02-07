@@ -9,7 +9,9 @@
 # ============ 用户配置区 ============
 device_ids=(0)   # 可用 GPU 列表
 BETA_list=(5 6 7 8 9 10 15 20 25 30 50 70 100 150)
+BETA_list=(30)
 numres_list=(10 50 100 150 200 250 500 1000 2000 5000 10000 15000 20000 25000)
+numres_list=(10000)
 seednum=5
 save_path="output"
 pde="convection"
@@ -21,7 +23,7 @@ hc="none"
 L=1
 alm_beta=1.2
 alm_iter=50
-MAX_JOBS=2      # 最多同时运行的任务数
+MAX_JOBS=5      # 最多同时运行的任务数
 LOG_DIR="logs"
 mkdir -p "$LOG_DIR"
 
@@ -29,7 +31,7 @@ mkdir -p "$LOG_DIR"
 # Standard values for consistency across all LBFGS-based optimizers
 LBFGS_LR=1.0
 LBFGS_HISTORY_SIZE=100
-LBFGS_MAX_ITER=50
+LBFGS_MAX_ITER=10000
 ADAM_LR=1e-3
 ADAM_SWITCH_EPOCH=5000  # For Adam+LBFGS
 LBFGS_SWITCH_EPOCH=10000  # For Adam+LBFGS+NNCG
@@ -160,7 +162,10 @@ for seed in $seed_list; do
         --alm_iter $alm_iter \
         --alm_weight_decay $alm_weight_decay \
         --device $device_id \
-        --num_res $numres"
+        --num_res $numres \
+        --epochs 1 \
+        --cl \
+        --set_idx 2"
 
       log_file="$LOG_DIR/seed${seed}_beta${beta}_numres${numres}.log"
 

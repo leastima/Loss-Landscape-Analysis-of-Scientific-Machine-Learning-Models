@@ -786,6 +786,77 @@ def alm(model, device, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11
 
     return model.alm_loss
 
+def curriculum_learning(model, x, t, pde_name, pde_params, loss_name,
+          opt_name,
+          opt_params_list,
+          n_x,
+          n_t,
+          n_res,
+          num_epochs,
+          device):
+    learning_key = ''
+    if pde_name == 'convection':
+        learning_key = 'beta'
+    elif pde_name == 'reaction':
+        learning_key = 'rho'
+    elif pde_name == 'wave':
+        learning_key = 'c'
+
+    low_bound = 0
+    print(pde_params)
+    pde_params_dict = parse_params_list(pde_params)
+    temp_pde_params = pde_params_dict.copy()
+    temp_pde_params[learning_key] = low_bound
+    up_bound = pde_params_dict[learning_key]
+
+    coef = low_bound
+    delta_coef = 0.05
+    while coef < up_bound:
+        x_range, t_range, loss_func, pde_coefs, loss_func_list = get_pde(pde_name, json.dumps(temp_pde_params), loss_name)
+        opt_params = get_opt_params(opt_params_list)
+        opt = get_opt(opt_name, opt_params, model.parameters())
+
+        x, t, data_params = get_data(x_range, t_range, n_x, n_t, random=True, num_res_samples=n_res, device=device)
+
+        for i in range(num_epochs):
+            model.train()
+
+            # Update the preconditioner for NysNewtonCG
+            if isinstance(opt, Adam_LBFGS_NNCG) and i >= opt.switch_epoch2 and i % opt.precond_update_freq == 0:
+                opt.zero_grad()
+                outputs = predict(x, t, model)
+                loss_res, loss_bc, loss_ic = loss_func(x, t, outputs)
+                loss = loss_res + loss_bc + loss_ic
+                grad_tuple = torch.autograd.grad(
+                    loss, model.parameters(), create_graph=True)
+                opt.nncg.update_preconditioner(grad_tuple)
+
+            # Separate closure is needed for NysNewtonCG/GD
+            if isinstance(opt, (Adam_LBFGS_NNCG, Adam_LBFGS_GD)) and i >= opt.switch_epoch2:
+                def closure():
+                    opt.zero_grad()
+                    outputs = predict(x, t, model)
+                    loss_res, loss_bc, loss_ic = loss_func(x, t, outputs)
+                    loss = loss_res + loss_bc + loss_ic
+                    grad_tuple = torch.autograd.grad(loss, model.parameters(), create_graph=True)
+                    return loss, grad_tuple
+            else:
+                def closure():
+                    opt.zero_grad()
+                    outputs = predict(x, t, model)
+                    loss_res, loss_bc, loss_ic = loss_func(x, t, outputs)
+                    loss = loss_res + loss_bc + loss_ic
+                    loss.backward()
+                    return loss
+
+            if isinstance(opt, (Adam_LBFGS_NNCG, Adam_LBFGS_GD)) and i >= opt.switch_epoch2:
+                grad = opt.step(closure)
+            else:
+                opt.step(closure)
+
+        coef = coef + delta_coef
+        temp_pde_params[learning_key] = coef
+        print('warm in :', coef, 'coef < up_bound :', coef < up_bound)
 
 def train(model,
           proj_name,
@@ -806,6 +877,7 @@ def train(model,
           sample_seed,
           initial_seed,
           hc,
+          cl,
           L=1, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11110, weight_decay=0
           ):
     record = {
@@ -822,7 +894,7 @@ def train(model,
     density_path = os.path.join(folder, f"density_data.npz")
     if not os.path.exists(metric_file):
         if not os.path.exists(folder):
-            os.makedirs(folder)
+            os.makedirs(folder, exist_ok=True)
         metrics = {
             'loss': [],
             'loss_res': [],
@@ -892,6 +964,10 @@ def train(model,
 
     model.train_x = x
     model.train_t = t
+
+    if cl:
+        curriculum_learning(model, x, t, pde_name, pde_params, loss_name, opt_name, opt_params_list,
+          n_x, n_t, n_res, num_epochs, device)
 
     for i in range(num_epochs):
         model.train()
