@@ -1,0 +1,43 @@
+# OS/editor clutter
+.DS_Store
+.vscode/
+.idea/
+
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.pytype/
+.pyre/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+
+# Notebook and local tooling caches
+.ipynb_checkpoints/
+
+# Generated analysis outputs
+artifacts/
+*.log
+*.out
+data/
+fig2/
+
+# Keep repository data directories explicit; only ignore generated plot caches inside them
+data/**/__pycache__/
+multiadam/**/__pycache__/
+RoPINN/**/__pycache__/

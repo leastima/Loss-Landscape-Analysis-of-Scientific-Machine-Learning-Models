@@ -9,6 +9,15 @@ This project integrates three main components:
 2. **MultiAdam benchmark** - MultiAdam optimizer designed for multi-objective PDE problems
 3. **RoPINN** - Region optimization for Physics-Informed Neural Networks
 
+## Repository Layout
+
+- Root: main entrypoints and project documentation
+- `src/`, `config/`, `sh/`: core training and experiment code
+- `scripts/analysis/`: one-off parsing, extraction, plotting, and comparison utilities
+- `scripts/checks/`: validation and debugging helpers
+- `data/`, `fig2/`: local data stores used by this project
+- `artifacts/`: generated outputs, merged JSONs, reports, and logs
+
 ## Installation
 
 ### Prerequisites

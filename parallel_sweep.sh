@@ -24,7 +24,7 @@ done
 
 # Parameters for the sweep
 pdes=("convection")            # Focus on convection equation for beta parameter
-optimizers=("lbfgs" "adam_lbfgs" "adam_lbfgs_nncg") # Options: lbfgs, adam_lbfgs, adam_lbfgs_nncg
+optimizers=("adam_lbfgs_nncg") # Options: lbfgs, adam_lbfgs, adam_lbfgs_nncg
 
 # seeds=(123)  # Multiple seeds for statistical significance
 # betas=(30)
