@@ -1,9 +1,13 @@
-# OS/editor clutter
+# =========================
+# OS / Editor
+# =========================
 .DS_Store
 .vscode/
 .idea/
 
-# Python caches and build artifacts
+# =========================
+# Python caches & build
+# =========================
 __pycache__/
 *.py[cod]
 *$py.class
@@ -12,32 +16,87 @@ __pycache__/
 .pytype/
 .pyre/
 .hypothesis/
+
 .coverage
 .coverage.*
 htmlcov/
+
 build/
 dist/
 *.egg-info/
 .eggs/
 
+# =========================
 # Virtual environments
+# =========================
 .env
 .venv
 env/
 venv/
 ENV/
 
-# Notebook and local tooling caches
+# =========================
+# Notebook
+# =========================
 .ipynb_checkpoints/
 
-# Generated analysis outputs
-artifacts/
+# =========================
+# Logs
+# =========================
 *.log
 *.out
-data/
-fig2/
 
-# Keep repository data directories explicit; only ignore generated plot caches inside them
+# =========================
+# Experiment outputs (🔥重点)
+# =========================
+# your current runs
+poisson_runs/
+poisson_runs_*/
+*_runs/
+runs/
+outputs/
+artifacts/
+
+# tmp / debug
+tmp_*/
+temp/
+
+# wandb
+wandb/
+
+# =========================
+# Model / tensor files
+# =========================
+*.pt
+*.pth
+*.ckpt
+
+# numpy / data dumps
+*.npy
+*.npz
+*.pkl
+*.h5
+*.hdf5
+
+# =========================
+# Data
+# =========================
+data/
+dataset/
+
+# 👉 如果你未来想保留小 demo 数据，可以取消下面这行
+# !data/examples/
+
+# =========================
+# Figures / generated plots
+# =========================
+fig2/
+figures/generated/
+plots/
+
+# =========================
+# Project-specific cache
+# =========================
 data/**/__pycache__/
 multiadam/**/__pycache__/
 RoPINN/**/__pycache__/

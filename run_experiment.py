@@ -1,5 +1,4 @@
 # external libraries and packages
-import wandb
 import argparse
 import sys
 import traceback
@@ -7,12 +6,12 @@ import torch
 import os
 import numpy as np
 
-os.environ["WANDB_MODE"] = "offline"
+os.environ.setdefault("WANDB_MODE", "offline")
 
 from src.train_utils import set_random_seed, train, parse_params_list
 from src.models import PINN
+from src.wandb_compat import wandb
 sys.path.append('./multiadam')  # Add multiadam to path
-from multiadam.benchmark import run_multiadam_experiment
 
 def main():
     # Parse arguments
@@ -80,7 +79,7 @@ def main():
         "wandb_project": args.wandb_project,
         "new_data": bool(args.new_data),
         "device": f'cuda:{args.device}' if torch.cuda.is_available() else 'cpu',
-        "save_path": args.save_path,
+        "save_path": args.save_path or "./results",
         "save_model": args.save_model
     }
 
@@ -156,9 +155,26 @@ def main():
             f'N_f_{experiment_args["num_res"]}',
             f'beta_{float(pde_params["beta"])}_c_{float(pde_params["c"])}'
         )
+    elif args.pde == 'poisson':
+        poisson_dim = int(pde_params["dim"])
+        frequency_scale = float(pde_params["frequency_scale"])
+        domain_length = float(pde_params.get("domain_length", 1.0))
+        folder = os.path.join(
+            experiment_args["save_path"],
+            f'system_{experiment_args["pde"]}',
+            f'N_f_{experiment_args["num_res"]}',
+            f'dim_{poisson_dim}_freq_{frequency_scale}_len_{domain_length}'
+        )
+        dataset_path = os.path.join(
+            "./dataset",
+            f'system_{experiment_args["pde"]}',
+            f'N_f_{experiment_args["num_res"]}',
+            f'dim_{poisson_dim}_freq_{frequency_scale}_len_{domain_length}'
+        )
 
     # Check if we should use MultiAdam benchmark - ONLY for multiadam optimizer
     if experiment_args["opt"].lower() == 'multiadam':
+        from multiadam.benchmark import run_multiadam_experiment
         print(f"\n{'='*60}")
         print(f"Using MultiAdam benchmark implementation")
         print(f"{'='*60}\n")
@@ -232,13 +248,24 @@ def main():
         print(f"Using original training implementation for {experiment_args['opt']}")
         print(f"{'='*60}\n")
 
-        with wandb.init(project=experiment_args["wandb_project"], config=experiment_args):
+        wandb_mode = os.environ.get("WANDB_MODE", "offline")
+        wandb_settings = wandb.Settings(start_method="thread")
+        with wandb.init(
+            project=experiment_args["wandb_project"],
+            config=experiment_args,
+            settings=wandb_settings,
+            mode=wandb_mode,
+        ):
             # initialize model
-            model = PINN(in_dim=2, hidden_dim=experiment_args["num_neurons"], out_dim=1,
+            model_in_dim = int(pde_params["dim"]) if experiment_args["pde"] == "poisson" else 2
+            model = PINN(in_dim=model_in_dim, hidden_dim=experiment_args["num_neurons"], out_dim=1,
                          num_layer=experiment_args["num_layers"]).to(experiment_args["device"])
             total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
             print(f"The totel number of model parameters is {total_params}.")
-            folder = os.path.join(folder, f'set_{args.set_idx}', args.hc)
+            folder_parts = [folder, f'set_{args.set_idx}', args.hc]
+            if experiment_args["pde"] == "poisson":
+                folder_parts.append(f'seed_{initial_seed}')
+            folder = os.path.join(*folder_parts)
             # train the model
             # print(experiment_args["new_data"], type(experiment_args["new_data"]))
             try:

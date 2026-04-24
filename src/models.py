@@ -25,8 +25,8 @@ class PINN(nn.Module):
 
     self.linear = nn.Sequential(*layers)
 
-  def forward(self, x, t):
-    src = torch.cat((x,t), dim=-1)
+  def forward(self, x, t=None):
+    src = x if t is None else torch.cat((x,t), dim=-1)
     return self.linear(src)
 
 
@@ -129,6 +129,6 @@ class PINNCurve(nn.Module):
     layers.append(Linear(hidden_dim, out_dim, fix_points=fix_points))
     self.linear = nn.Sequential(*layers)
 
-  def forward(self, x, t):
-    src = torch.cat((x, t), dim=-1)
+  def forward(self, x, t=None):
+    src = x if t is None else torch.cat((x, t), dim=-1)
     return self.linear(src)

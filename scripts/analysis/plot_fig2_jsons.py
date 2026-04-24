@@ -6,7 +6,6 @@ Creates paired plots (training left, test right) when both metrics exist.
 
 import argparse
 import json
-import math
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +14,7 @@ import matplotlib.pyplot as plt
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from matplotlib.ticker import FuncFormatter
 from matplotlib import patheffects
+from matplotlib.lines import Line2D
 
 from plot_boundary_utils import extract_boundary_polygon, truncated_cmap
 
@@ -29,6 +29,7 @@ COLORBAR_SIZE = "2.5%"
 ROBUST_PCT_LOW = 5.0
 ROBUST_PCT_HIGH = 95.0
 BOUNDARY_LEVEL = 0.32
+BOUNDARY_SMOOTH_SIGMA = 0.7
 PAIR_LEFT = 0.08
 PAIR_RIGHT = 0.98
 PAIR_BOTTOM = 0.12
@@ -66,6 +67,258 @@ def compute_smoothed_matrix(matrix):
     return mat, mat_filled, mat_smooth
 
 
+def compute_boundary_threshold(smoothed_matrix, boundary_level):
+    vmin = np.nanpercentile(smoothed_matrix, ROBUST_PCT_LOW)
+    vmax = np.nanpercentile(smoothed_matrix, ROBUST_PCT_HIGH)
+    if not np.isfinite(vmin) or not np.isfinite(vmax):
+        return np.nan
+    return vmin + boundary_level * (vmax - vmin)
+
+
+def smooth_for_boundary(matrix, sigma=BOUNDARY_SMOOTH_SIGMA):
+    return gaussian_filter(np.array(matrix, dtype=float), sigma=sigma)
+
+
+def compute_pair_boundary_context(train_matrix, test_matrix, boundary_level):
+    train_smooth = smooth_for_boundary(train_matrix)
+    test_smooth = smooth_for_boundary(test_matrix)
+    train_thresh = compute_boundary_threshold(train_smooth, boundary_level)
+    test_thresh = compute_boundary_threshold(test_smooth, boundary_level)
+    return {
+        "training_loss": np.array(train_matrix, dtype=float),
+        "test_error": np.array(test_matrix, dtype=float),
+        "train_smooth": train_smooth,
+        "test_smooth": test_smooth,
+        "train_thresh": train_thresh,
+        "test_thresh": test_thresh,
+        "boundary_level": boundary_level,
+    }
+
+
+def format_relative_delta(level, base_level):
+    if not np.isfinite(base_level) or base_level == 0:
+        return ""
+    pct = 100.0 * ((level / base_level) - 1.0)
+    if abs(pct) < 0.05:
+        return "0%"
+    return f"{pct:+.0f}%"
+
+
+def build_boundary_levels(base_level, span=0.2, count=5):
+    if count <= 1:
+        return [float(base_level)]
+    lo = max(1e-6, base_level * (1.0 - span))
+    hi = min(0.999999, base_level * (1.0 + span))
+    return [float(x) for x in np.linspace(lo, hi, count)]
+
+
+def draw_pair_boundaries(ax, x_idx, y_idx, boundary_context, color="white", linewidth=2.5, alpha=0.9):
+    train_smooth = boundary_context["train_smooth"]
+    test_smooth = boundary_context["test_smooth"]
+    train_thresh = boundary_context["train_thresh"]
+    test_thresh = boundary_context["test_thresh"]
+
+    if np.isfinite(test_thresh) and test_thresh > 0:
+        test_masked = np.ma.masked_where(train_smooth > train_thresh, test_smooth)
+        ax.contour(
+            x_idx,
+            y_idx,
+            test_masked,
+            levels=[test_thresh],
+            colors=color,
+            linewidths=linewidth,
+            linestyles="dashed",
+            alpha=alpha,
+        )
+    if np.isfinite(train_thresh) and train_thresh > 0:
+        ax.contour(
+            x_idx,
+            y_idx,
+            train_smooth,
+            levels=[train_thresh],
+            colors=color,
+            linewidths=linewidth,
+            linestyles="solid",
+            alpha=alpha,
+        )
+
+
+def add_sensitivity_legends(fig, colors, levels, base_level):
+    level_handles = [
+        Line2D([0], [0], color=color, lw=2.5, label=f"{level:.3f} ({format_relative_delta(level, base_level)})")
+        for level, color in zip(levels, colors)
+    ]
+    metric_handles = [
+        Line2D([0], [0], color="black", lw=2.5, linestyle="solid", label="Training boundary"),
+        Line2D([0], [0], color="black", lw=2.5, linestyle="dashed", label="Test boundary"),
+    ]
+    fig.legend(
+        handles=level_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 0.03),
+        ncol=min(len(level_handles), 5),
+        frameon=False,
+        fontsize=9,
+        columnspacing=1.0,
+        handlelength=2.2,
+    )
+    fig.legend(
+        handles=metric_handles,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.93),
+        ncol=2,
+        frameon=False,
+        fontsize=9,
+        columnspacing=1.2,
+        handlelength=2.2,
+    )
+
+
+def save_boundary_sensitivity_overlay(
+    output_dir,
+    base,
+    train_matrix,
+    test_matrix,
+    x_axis,
+    y_axis,
+    x_label,
+    y_label,
+    regime_overlay,
+    base_level,
+    sensitivity_levels,
+):
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 5.2))
+    pos1, vmin1, vmax1 = plot_heatmap(
+        ax1,
+        train_matrix,
+        x_axis,
+        y_axis,
+        "Training loss",
+        x_label,
+        y_label,
+        boundary_data=None,
+        regime_overlay=regime_overlay,
+        show_y_axis=True,
+    )
+    add_colorbar(fig, ax1, pos1, vmin1, vmax1)
+
+    pos2, vmin2, vmax2 = plot_heatmap(
+        ax2,
+        test_matrix,
+        x_axis,
+        y_axis,
+        "Test error",
+        x_label,
+        y_label,
+        boundary_data=None,
+        regime_overlay=regime_overlay,
+        show_y_axis=False,
+    )
+    add_colorbar(fig, ax2, pos2, vmin2, vmax2)
+
+    x_idx, y_idx = np.meshgrid(np.arange(len(x_axis)), np.arange(len(y_axis)))
+    colors = plt.get_cmap("plasma")(np.linspace(0.15, 0.9, len(sensitivity_levels)))
+    for level, color in zip(sensitivity_levels, colors):
+        boundary_context = compute_pair_boundary_context(train_matrix, test_matrix, level)
+        draw_pair_boundaries(ax1, x_idx, y_idx, boundary_context, color=color, linewidth=2.2, alpha=0.95)
+        draw_pair_boundaries(ax2, x_idx, y_idx, boundary_context, color=color, linewidth=2.2, alpha=0.95)
+
+    set_pair_layout(fig, PAIR_GAP_CM)
+    fig.subplots_adjust(bottom=0.16, top=0.84)
+    fig.suptitle(
+        f"Boundary sensitivity around {base_level:.3f} (normalized contour level)",
+        fontsize=13,
+        y=0.975,
+    )
+    add_sensitivity_legends(fig, colors, sensitivity_levels, base_level)
+    out_path = output_dir / f"{base}_boundary_sensitivity_overlay.png"
+    fig.savefig(out_path, dpi=220, bbox_inches="tight")
+    plt.close(fig)
+
+
+def save_boundary_sensitivity_grid(
+    output_dir,
+    base,
+    train_matrix,
+    test_matrix,
+    x_axis,
+    y_axis,
+    x_label,
+    y_label,
+    regime_overlay,
+    base_level,
+    sensitivity_levels,
+):
+    n_levels = len(sensitivity_levels)
+    fig, axes = plt.subplots(n_levels, 2, figsize=(11.0, max(3.1 * n_levels, 4.2)))
+    if n_levels == 1:
+        axes = np.array([axes])
+
+    x_idx, y_idx = np.meshgrid(np.arange(len(x_axis)), np.arange(len(y_axis)))
+    last_train = None
+    last_test = None
+    for row, level in enumerate(sensitivity_levels):
+        boundary_context = compute_pair_boundary_context(train_matrix, test_matrix, level)
+        delta_label = format_relative_delta(level, base_level)
+        row_title = f"level {level:.3f} ({delta_label})"
+        show_x_axis = row == n_levels - 1
+
+        pos1, vmin1, vmax1 = plot_heatmap(
+            axes[row, 0],
+            train_matrix,
+            x_axis,
+            y_axis,
+            f"Training loss\n{row_title}",
+            x_label,
+            y_label,
+            boundary_data=None,
+            regime_overlay=regime_overlay,
+            show_y_axis=True,
+            show_x_axis=show_x_axis,
+            title_fontsize=13,
+            label_fontsize=15,
+            tick_fontsize=10,
+            regime_label_style={"fontsize": 16},
+        )
+        draw_pair_boundaries(axes[row, 0], x_idx, y_idx, boundary_context)
+        last_train = (pos1, vmin1, vmax1)
+
+        pos2, vmin2, vmax2 = plot_heatmap(
+            axes[row, 1],
+            test_matrix,
+            x_axis,
+            y_axis,
+            f"Test error\n{row_title}",
+            x_label,
+            y_label,
+            boundary_data=None,
+            regime_overlay=regime_overlay,
+            show_y_axis=False,
+            show_x_axis=show_x_axis,
+            title_fontsize=13,
+            label_fontsize=15,
+            tick_fontsize=10,
+            regime_label_style={"fontsize": 16},
+        )
+        draw_pair_boundaries(axes[row, 1], x_idx, y_idx, boundary_context)
+        last_test = (pos2, vmin2, vmax2)
+
+    if last_train:
+        add_colorbar(fig, axes[0, 0], *last_train)
+    if last_test:
+        add_colorbar(fig, axes[0, 1], *last_test)
+    fig.subplots_adjust(hspace=0.5)
+    set_pair_layout(fig, PAIR_GAP_CM)
+    fig.suptitle(
+        f"Boundary sweep around {base_level:.3f}: use this to pick the plateau range before contours collapse to tips",
+        fontsize=13,
+        y=0.985,
+    )
+    out_path = output_dir / f"{base}_boundary_sensitivity_grid.png"
+    fig.savefig(out_path, dpi=220, bbox_inches="tight")
+    plt.close(fig)
+
+
 def add_colorbar(fig, ax, pos, vmin, vmax):
     divider = make_axes_locatable(ax)
     pad_in = COLORBAR_PAD_CM / 2.54
@@ -101,6 +354,11 @@ def plot_heatmap(
     boundary_data=None,
     regime_overlay=None,
     show_y_axis=True,
+    show_x_axis=True,
+    title_fontsize=18,
+    label_fontsize=18,
+    tick_fontsize=12,
+    regime_label_style=None,
 ):
     mat, mat_filled, mat_smooth = compute_smoothed_matrix(matrix)
     x_idx, y_idx = np.meshgrid(np.arange(len(x_values)), np.arange(len(y_values)))
@@ -157,54 +415,26 @@ def plot_heatmap(
     else:
         ax.set_yticklabels(y_labels)
 
-    ax.set_xlabel(x_label, fontsize=18)
+    if show_x_axis:
+        ax.set_xlabel(x_label, fontsize=label_fontsize)
+    else:
+        ax.set_xlabel("")
+        ax.tick_params(axis="x", labelbottom=False)
     if show_y_axis:
-        ax.set_ylabel(y_label, fontsize=18)
+        ax.set_ylabel(y_label, fontsize=label_fontsize)
     else:
         ax.set_ylabel("")
         ax.tick_params(axis="y", labelleft=False)
-    ax.set_title(title, fontsize=18)
-    ax.tick_params(axis="both", labelsize=12)
+    ax.set_title(title, fontsize=title_fontsize, pad=8)
+    ax.tick_params(axis="both", labelsize=tick_fontsize)
     ax.tick_params(which="both", width=0)
 
     if boundary_data and "training_loss" in boundary_data and "test_error" in boundary_data:
-        train_raw = np.array(boundary_data["training_loss"], dtype=float)
-        test_raw = np.array(boundary_data["test_error"], dtype=float)
-        smooth_sigma = 0.7
-        train_smooth = gaussian_filter(train_raw, sigma=smooth_sigma)
-        test_smooth = gaussian_filter(test_raw, sigma=smooth_sigma)
-
-        train_vmin = np.nanpercentile(train_smooth, ROBUST_PCT_LOW)
-        train_vmax = np.nanpercentile(train_smooth, ROBUST_PCT_HIGH)
-        test_vmin = np.nanpercentile(test_smooth, ROBUST_PCT_LOW)
-        test_vmax = np.nanpercentile(test_smooth, ROBUST_PCT_HIGH)
-
-        train_thresh = train_vmin + BOUNDARY_LEVEL * (train_vmax - train_vmin)
-        test_thresh = test_vmin + BOUNDARY_LEVEL * (test_vmax - test_vmin)
-
-        if np.isfinite(test_thresh) and test_thresh > 0:
-            test_masked = np.ma.masked_where(train_smooth > train_thresh, test_smooth)
-            ax.contour(
-                x_idx,
-                y_idx,
-                test_masked,
-                levels=[test_thresh],
-                colors="white",
-                linewidths=2.5,
-                linestyles="dashed",
-                alpha=0.9,
-            )
-        if np.isfinite(train_thresh) and train_thresh > 0:
-            ax.contour(
-                x_idx,
-                y_idx,
-                train_smooth,
-                levels=[train_thresh],
-                colors="white",
-                linewidths=2.5,
-                linestyles="solid",
-                alpha=0.9,
-            )
+        boundary_level = boundary_data.get("boundary_level", BOUNDARY_LEVEL)
+        boundary_context = compute_pair_boundary_context(
+            boundary_data["training_loss"], boundary_data["test_error"], boundary_level
+        )
+        draw_pair_boundaries(ax, x_idx, y_idx, boundary_context)
     else:
         max_val = np.nanmax(mat_filled)
         robust_min = np.nanpercentile(mat_filled, ROBUST_PCT_LOW)
@@ -242,11 +472,14 @@ def plot_heatmap(
                 )
 
     if regime_overlay:
+        merged_regime_style = dict(REGIME_LABEL_STYLE)
+        if regime_label_style:
+            merged_regime_style.update(regime_label_style)
         for regime_id, (x_pos, y_pos) in regime_overlay.get("labels", {}).items():
             name = REGIME_NAMES.get(regime_id)
             if not name:
                 continue
-            label = ax.text(x_pos, y_pos, name, ha="center", va="center", **REGIME_LABEL_STYLE)
+            label = ax.text(x_pos, y_pos, name, ha="center", va="center", **merged_regime_style)
             label.set_path_effects(
                 [patheffects.Stroke(linewidth=2.2, foreground="black"), patheffects.Normal()]
             )
@@ -401,12 +634,40 @@ def main():
     parser = argparse.ArgumentParser(description="Plot fig2 JSON heatmaps.")
     parser.add_argument("--input-dir", default="fig2", help="Directory of fig2 JSON files")
     parser.add_argument("--output-dir", default="fig2/plots", help="Output directory for plots")
+    parser.add_argument(
+        "--boundary-level",
+        type=float,
+        default=BOUNDARY_LEVEL,
+        help="Normalized contour level used for the regime boundary (default: 0.32).",
+    )
+    parser.add_argument(
+        "--boundary-sensitivity",
+        action="store_true",
+        help="Also save reviewer-facing boundary sensitivity figures for paired train/test datasets.",
+    )
+    parser.add_argument(
+        "--boundary-sensitivity-span",
+        type=float,
+        default=0.2,
+        help="Relative span around --boundary-level for sensitivity plots. 0.2 means +/-20%%.",
+    )
+    parser.add_argument(
+        "--boundary-sensitivity-count",
+        type=int,
+        default=5,
+        help="Number of contour levels in the sensitivity sweep.",
+    )
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     pairs, singles = collect_datasets(args.input_dir)
+    sensitivity_levels = build_boundary_levels(
+        args.boundary_level,
+        span=args.boundary_sensitivity_span,
+        count=args.boundary_sensitivity_count,
+    )
 
     for base, entry in pairs.items():
         if "training" in entry and "test" in entry:
@@ -439,7 +700,11 @@ def main():
                 "Training loss",
                 x_label,
                 y_label,
-                boundary_data={"training_loss": train_matrix, "test_error": test_matrix},
+                boundary_data={
+                    "training_loss": train_matrix,
+                    "test_error": test_matrix,
+                    "boundary_level": args.boundary_level,
+                },
                 regime_overlay=regime_overlay,
                 show_y_axis=True,
             )
@@ -453,7 +718,11 @@ def main():
                 "Test error",
                 x_label,
                 y_label,
-                boundary_data={"training_loss": train_matrix, "test_error": test_matrix},
+                boundary_data={
+                    "training_loss": train_matrix,
+                    "test_error": test_matrix,
+                    "boundary_level": args.boundary_level,
+                },
                 regime_overlay=regime_overlay,
                 show_y_axis=False,
             )
@@ -463,6 +732,34 @@ def main():
             out_path = output_dir / f"{base}_pair.png"
             fig.savefig(out_path, dpi=200, bbox_inches="tight")
             plt.close(fig)
+
+            if args.boundary_sensitivity:
+                save_boundary_sensitivity_overlay(
+                    output_dir,
+                    base,
+                    train_matrix,
+                    test_matrix,
+                    x_axis,
+                    y_axis,
+                    x_label,
+                    y_label,
+                    regime_overlay,
+                    args.boundary_level,
+                    sensitivity_levels,
+                )
+                save_boundary_sensitivity_grid(
+                    output_dir,
+                    base,
+                    train_matrix,
+                    test_matrix,
+                    x_axis,
+                    y_axis,
+                    x_label,
+                    y_label,
+                    regime_overlay,
+                    args.boundary_level,
+                    sensitivity_levels,
+                )
         else:
             # fall back to single plot if only one metric found
             data = entry.get("training", entry.get("test"))

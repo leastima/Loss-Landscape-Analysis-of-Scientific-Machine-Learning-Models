@@ -13,6 +13,7 @@ import deepxde as dde
 from multiadam_src.model.laaf import DNN_GAAF, DNN_LAAF
 from multiadam_src.optimizer import MultiAdam, LR_Adaptor, LR_Adaptor_NTK, Adam_LBFGS
 from multiadam_src.pde.convection import Convection1D
+from multiadam_src.pde.poisson import PoissonND
 from multiadam_src.pde.reaction_diffusion import ReactionDiffusion1D, Reaction1D, Diffusion1D
 from multiadam_src.utils.args import parse_hidden_layers, parse_loss_weight
 from multiadam_src.utils.callbacks import (
@@ -24,9 +25,7 @@ from multiadam_src.utils.callbacks import (
 )
 from multiadam_src.utils.rar import rar_wrapper
 
-# Updated PDE list to include reaction-diffusion variants
 pde_list = [Convection1D]
-# pde_list = [ReactionDiffusion1D]
 
 def run_multiadam_experiment(
     pde_type="convection",
@@ -48,7 +47,7 @@ def run_multiadam_experiment(
     Wrapper function to run MultiAdam experiments compatible with run_experiment.py API.
     
     Args:
-        pde_type: Type of PDE ('convection', 'reaction', 'diffusion', 'reaction_diffusion')
+        pde_type: Type of PDE ('convection', 'reaction', 'diffusion', 'reaction_diffusion', 'poisson')
         pde_params: Dictionary with PDE parameters (e.g., {'beta': 2.0} for convection)
         opt_name: Optimizer name ('multiadam', 'lbfgs', 'adam', 'lra', 'ntk', etc.)
         n_colloc: Number of collocation points
@@ -90,6 +89,7 @@ def run_multiadam_experiment(
         'reaction': Reaction1D,
         'diffusion': Diffusion1D,
         'reaction_diffusion': ReactionDiffusion1D,
+        'poisson': PoissonND,
     }
     
     if pde_type not in pde_map:
@@ -150,7 +150,7 @@ def run_multiadam_experiment(
             raise ValueError(f"Unknown optimizer: {opt_name}")
         
         # Create model
-        loss_weights = [1.0, 1.0, 1.0]  # PDE, IC, BC
+        loss_weights = np.ones(pde.num_loss)
         model = pde.create_model(net)
         model.compile(opt, loss_weights=loss_weights, metrics=["l2 relative error"])
         
@@ -207,8 +207,27 @@ if __name__ == "__main__":
     parser.add_argument("--plot-every", type=int, default=2000)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--method", type=str, default="multiadam")
+    parser.add_argument(
+        "--pde-type",
+        type=str,
+        default="convection",
+        choices=["convection", "reaction", "diffusion", "reaction_diffusion", "poisson"],
+    )
     parser.add_argument("--beta", type=float, default=40)
     parser.add_argument("--n_colloc", type=int, default=20000)
+    parser.add_argument("--dim", type=int, default=1, help="Spatial dimension for PoissonND.")
+    parser.add_argument(
+        "--frequency-scale",
+        type=float,
+        default=1.0,
+        help="Frequency scale for PoissonND exact solution and forcing.",
+    )
+    parser.add_argument(
+        "--domain-length",
+        type=float,
+        default=1.0,
+        help="Domain side length for PoissonND.",
+    )
     # Reaction-diffusion parameters
     parser.add_argument("--alpha", type=float, default=5.0, help="Growth rate")
     parser.add_argument("--tau", type=float, default=4.0, help="Spreading speed")
@@ -267,6 +286,15 @@ if __name__ == "__main__":
 
     date_str = time.strftime("%m.%d-%H.%M.%S", time.localtime())
     trainer = Trainer(f"{date_str}-{command_args.name}", command_args.device)
+
+    pde_type_to_list = {
+        "convection": [Convection1D],
+        "reaction": [Reaction1D],
+        "diffusion": [Diffusion1D],
+        "reaction_diffusion": [ReactionDiffusion1D],
+        "poisson": [PoissonND],
+    }
+    pde_list = pde_type_to_list[command_args.pde_type]
 
     for pde_config in pde_list:
 
@@ -331,6 +359,13 @@ if __name__ == "__main__":
                     if command_args.zeta is not None:
                         kwargs["zeta"] = command_args.zeta
                     pde = pde_config(**kwargs)
+                elif pde_config == PoissonND:
+                    pde = pde_config(
+                        dim=command_args.dim,
+                        len=command_args.domain_length,
+                        frequency_scale=command_args.frequency_scale,
+                        n_colloc=command_args.n_colloc,
+                    )
                 else:
                     pde = pde_config()
 
@@ -360,7 +395,7 @@ if __name__ == "__main__":
             net = net.float()
 
             # loss_weights = parse_loss_weight(command_args)
-            loss_weights = [1.0, 1.0, 1.0]  # PDE, IC, and Periodic BC
+            loss_weights = np.ones(pde.num_loss)
             if loss_weights is None:
                 loss_weights = np.ones(pde.num_loss)
             else:

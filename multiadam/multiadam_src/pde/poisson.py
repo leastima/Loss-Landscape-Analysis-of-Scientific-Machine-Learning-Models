@@ -276,13 +276,18 @@ class Poisson2D_ManyArea(baseclass.BasePDE):
 
 class PoissonND(baseclass.BasePDE):
 
-    def __init__(self, dim=5, len=1):
+    def __init__(self, dim=5, len=1, frequency_scale=1.0, n_colloc=8192):
         super().__init__()
+        self.dim = dim
+        self.length = len
+        self.frequency_scale = frequency_scale
+        self.n_colloc = n_colloc
         # output dim
         self.output_dim = 1
         # geom
         self.bbox = [0, len] * dim
         self.geom = dde.geometry.Hypercube(xmin=self.bbox[0::2], xmax=self.bbox[1::2])
+        wave_number = (np.pi / 2.0) * frequency_scale / len
 
         # pde
         def pde(x, u):
@@ -291,7 +296,7 @@ class PoissonND(baseclass.BasePDE):
                 u_xx = u_xx + dde.grad.hessian(u, x, i=i, j=i)
 
             def f(x):
-                return (np.pi**2) / 4 * torch.sin(np.pi / 2 * x).sum(axis=1).reshape(-1, 1)
+                return (wave_number ** 2) * torch.sin(wave_number * x).sum(axis=1).reshape(-1, 1)
 
             return [u_xx + f(x)]
 
@@ -300,7 +305,7 @@ class PoissonND(baseclass.BasePDE):
 
         # bc
         def ref_sol(x):
-            return np.sin(np.pi / 2 * x).sum(axis=1).reshape(-1, 1)
+            return np.sin(wave_number * x).sum(axis=1).reshape(-1, 1)
 
         self.ref_sol = ref_sol
 
@@ -312,4 +317,6 @@ class PoissonND(baseclass.BasePDE):
         }])
 
         # set training config
-        self.training_points(mul=4)
+        boundary_points = max(256, min(4096, n_colloc // 4))
+        test_points = max(8192, n_colloc)
+        self.training_points(domain=n_colloc, boundary=boundary_points, test=test_points)

@@ -7,12 +7,121 @@ from .opts.adam_lbfgs_nncg import Adam_LBFGS_NNCG
 from .opts.adam_lbfgs_gd import Adam_LBFGS_GD
 import random
 import re
-import wandb
 import os
 import json
 from src.pyhessian import *
+from src.wandb_compat import wandb
 
 LOG_FREQ = 20  # Hard-coded for now -- this is done to match the max_iter of the LBFGS optimizer + save time
+
+
+def _poisson_wave_number(pde_coefs):
+    frequency_scale = float(pde_coefs.get("frequency_scale", 1.0))
+    domain_length = float(pde_coefs.get("domain_length", 1.0))
+    return (np.pi / 2.0) * frequency_scale / domain_length
+
+
+def _poisson_exact(points, pde_coefs):
+    wave_number = _poisson_wave_number(pde_coefs)
+    return np.sin(wave_number * points).sum(axis=1, keepdims=True)
+
+
+def _deterministic_cube_points(num_points, dim, low, high, include_boundary):
+    if dim <= 0:
+        raise ValueError("dim must be positive")
+    if num_points <= 0:
+        return np.zeros((0, dim), dtype=np.float32)
+
+    per_axis = max(2, int(np.ceil(num_points ** (1.0 / dim))))
+    if include_boundary:
+        axis = np.linspace(low, high, per_axis, dtype=np.float32)
+    else:
+        eps = (high - low) / max(10 * per_axis, 1000)
+        axis = np.linspace(low + eps, high - eps, per_axis, dtype=np.float32)
+    mesh = np.meshgrid(*([axis] * dim), indexing="ij")
+    points = np.stack(mesh, axis=-1).reshape(-1, dim)
+    if include_boundary:
+        mask = np.any(np.isclose(points, low) | np.isclose(points, high), axis=1)
+        points = points[mask]
+    else:
+        mask = np.all((points > low) & (points < high), axis=1)
+        points = points[mask]
+    if len(points) >= num_points:
+        return points[:num_points].astype(np.float32)
+    repeats = int(np.ceil(num_points / max(len(points), 1)))
+    tiled = np.tile(points, (repeats, 1))
+    return tiled[:num_points].astype(np.float32)
+
+
+def _sample_poisson_boundary_random(num_points, dim, domain_length):
+    points = np.random.rand(num_points, dim).astype(np.float32) * domain_length
+    face_dims = np.random.randint(0, dim, size=num_points)
+    face_vals = np.random.randint(0, 2, size=num_points).astype(np.float32) * domain_length
+    points[np.arange(num_points), face_dims] = face_vals
+    return points
+
+
+def _sample_poisson_interior_random(num_points, dim, domain_length):
+    eps = domain_length / 1000.0
+    points = np.random.rand(num_points, dim).astype(np.float32)
+    return (eps + (domain_length - 2 * eps) * points).astype(np.float32)
+
+
+def get_poisson_data(pde_coefs, random=False, num_res_samples=1e4, num_boundary_samples=1024, device='cpu'):
+    dim = int(pde_coefs["dim"])
+    domain_length = float(pde_coefs.get("domain_length", 1.0))
+    num_res_samples = int(num_res_samples)
+    num_boundary_samples = int(num_boundary_samples)
+
+    if random:
+        res_points = _sample_poisson_interior_random(num_res_samples, dim, domain_length)
+        boundary_points = _sample_poisson_boundary_random(num_boundary_samples, dim, domain_length)
+    else:
+        res_points = _deterministic_cube_points(num_res_samples, dim, 0.0, domain_length, include_boundary=False)
+        boundary_points = _deterministic_cube_points(num_boundary_samples, dim, 0.0, domain_length, include_boundary=True)
+
+    boundary_splits = np.array_split(boundary_points, 3)
+    while len(boundary_splits) < 3:
+        boundary_splits.append(np.zeros((0, dim), dtype=np.float32))
+    boundary_splits = [
+        split.astype(np.float32) if len(split) > 0 else np.zeros((0, dim), dtype=np.float32)
+        for split in boundary_splits
+    ]
+
+    x_res = torch.tensor(res_points, dtype=torch.float32, requires_grad=True).to(device)
+    x_left = torch.tensor(boundary_splits[0], dtype=torch.float32, requires_grad=True).to(device)
+    x_upper = torch.tensor(boundary_splits[1], dtype=torch.float32, requires_grad=True).to(device)
+    x_lower = torch.tensor(boundary_splits[2], dtype=torch.float32, requires_grad=True).to(device)
+
+    x = (x_res, x_left, x_upper, x_lower)
+    t = (None, None, None, None)
+    data_params = {
+        "dim": dim,
+        "domain_length": domain_length,
+        "num_res_samples": num_res_samples,
+        "num_boundary_samples": num_boundary_samples,
+    }
+    return x, t, data_params
+
+
+def _to_jsonable(value):
+    if isinstance(value, dict):
+        return {str(k): _to_jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_jsonable(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return [_to_jsonable(v) for v in value.tolist()]
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (np.floating,)):
+        return float(value)
+    return value
+
+
+def write_json(path, payload):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(_to_jsonable(payload), handle, indent=2)
 
 """
 Helper function for obtaining corresponding domain and loss function of the chosen PDE type. 
@@ -214,6 +323,60 @@ def get_pde(pde_name, pde_params_list, loss_name):
                        pde_coefs["beta"] * np.pi * x_left[:, 0])), \
                 ui_t
 
+    elif pde_name == "poisson":
+        if "dim" not in pde_coefs:
+            raise KeyError("dim is not specified for poisson PDE.")
+
+        dim = int(pde_coefs["dim"])
+        domain_length = float(pde_coefs.get("domain_length", 1.0))
+        x_range = [0, domain_length]
+        t_range = [0, 0]
+        wave_number = _poisson_wave_number(pde_coefs)
+
+        def forcing(coords):
+            return (wave_number ** 2) * torch.sin(wave_number * coords).sum(dim=1, keepdim=True)
+
+        def boundary_target(coords):
+            return torch.sin(wave_number * coords).sum(dim=1, keepdim=True)
+
+        def laplacian(coords, values):
+            grad = torch.autograd.grad(values, coords, grad_outputs=torch.ones_like(values), retain_graph=True, create_graph=True)[0]
+            lap = torch.zeros_like(values)
+            for axis in range(dim):
+                second = torch.autograd.grad(
+                    grad[:, axis:axis + 1],
+                    coords,
+                    grad_outputs=torch.ones_like(grad[:, axis:axis + 1]),
+                    retain_graph=True,
+                    create_graph=True,
+                )[0][:, axis:axis + 1]
+                lap = lap + second
+            return lap
+
+        def loss_func(x, t, pred):
+            x_res, x_left, x_upper, x_lower = x
+            outputs_res, outputs_left, outputs_upper, outputs_lower = pred
+            lap = laplacian(x_res, outputs_res)
+            residual = lap + forcing(x_res)
+            loss_res = loss_type["res"](residual, torch.zeros_like(residual))
+            target_left = boundary_target(x_left)
+            target_upper = boundary_target(x_upper)
+            target_lower = boundary_target(x_lower)
+            loss_bc = loss_type["bc"](outputs_upper, target_upper) + loss_type["bc"](outputs_lower, target_lower)
+            loss_ic = loss_type["ic"](outputs_left, target_left)
+            return loss_res, loss_bc, loss_ic
+
+        def loss_func_list(x, t, pred):
+            x_res, x_left, x_upper, x_lower = x
+            outputs_res, outputs_left, outputs_upper, outputs_lower = pred
+            lap = laplacian(x_res, outputs_res)
+            residual = lap + forcing(x_res)
+            return (
+                residual,
+                outputs_upper - boundary_target(x_upper),
+                outputs_left - boundary_target(x_left),
+            )
+
     else:
         raise RuntimeError("{} is not a valid PDE name.".format(pde_name))
 
@@ -297,6 +460,9 @@ def get_ref_solutions(pde_name, pde_coefs, x, t, data_params):
                 + 0.5 * np.sin(pde_coefs["beta"] * np.pi * x) * np.cos(pde_coefs["c"] * pde_coefs["beta"] * np.pi * t)
 
         sol = np.vstack([compute_sol(x[i].cpu().detach().numpy(), t[i].cpu().detach().numpy()) for i in range(len(x))])
+
+    elif pde_name == "poisson":
+        sol = np.vstack([_poisson_exact(x_i.cpu().detach().numpy(), pde_coefs) for x_i in x])
 
     else:
         raise RuntimeError("{} is not a valid PDE name.".format(pde_name))
@@ -418,7 +584,7 @@ where:
 def predict(x, t, model): 
     x_res, x_left, x_upper, x_lower = x
     t_res, t_left, t_upper, t_lower = t
-    
+
     pred_res = model(x_res, t_res)
     pred_left = model(x_left, t_left)
     pred_upper = model(x_upper, t_upper)
@@ -821,6 +987,10 @@ def train(model,
     metric_file = os.path.join(folder, f"base_metrics.npy")
     record_path = os.path.join(folder, f"record.npy")
     density_path = os.path.join(folder, f"density_data.npz")
+    run_config_path = os.path.join(folder, f"run_config.json")
+    final_metrics_path = os.path.join(folder, f"final_metrics.json")
+    metrics_history_path = os.path.join(folder, f"metrics_history.json")
+    record_json_path = os.path.join(folder, f"record.json")
     if not os.path.exists(metric_file):
         if not os.path.exists(folder):
             os.makedirs(folder)
@@ -845,12 +1015,44 @@ def train(model,
     x_range, t_range, loss_func, pde_coefs, loss_func_list = get_pde(pde_name, pde_params, loss_name)
     opt_params = get_opt_params(opt_params_list)
     opt = get_opt(opt_name, opt_params, model.parameters())
+    write_json(
+        run_config_path,
+        {
+            "pde_name": pde_name,
+            "pde_params": pde_coefs,
+            "loss_name": loss_name,
+            "opt_name": opt_name,
+            "opt_params": opt_params,
+            "num_x": n_x,
+            "num_t": n_t,
+            "num_res": n_res,
+            "num_epochs": num_epochs,
+            "device": str(device),
+            "folder": folder,
+            "dataset_path": dataset_path,
+            "new_data": bool(new_data),
+            "set_idx": set_idx,
+            "sample_seed": sample_seed,
+            "initial_seed": initial_seed,
+            "hc": hc,
+            "L": L,
+            "alm_mu": alm_mu,
+            "alm_L": alm_L,
+            "alm_beta": alm_beta,
+            "alm_iter": alm_iter,
+            "alm_hc": alm_hc,
+            "weight_decay": weight_decay,
+        },
+    )
 
     model.opt = opt
     model.opt_name = opt_name
     model.opt_params = opt_params
     model.loss_func = loss_func
     model.loss_func_list = loss_func_list
+    is_poisson = pde_name == "poisson"
+    poisson_boundary_points = int(pde_coefs.get("num_boundary", max(256, n_x)))
+    poisson_test_points = int(pde_coefs.get("num_test", min(max(4096, 4 * n_res), 32768)))
 
     logging_times = get_log_times(opt, LOG_FREQ, num_epochs)
     # print(new_data)
@@ -859,8 +1061,17 @@ def train(model,
             os.makedirs(dataset_path)
         set_random_seed(sample_seed)
         training_set = os.path.join(dataset_path, f'train_{set_idx}.pt')
-        x, t, data_params = get_data(x_range, t_range, n_x, n_t, random=True, num_res_samples=n_res, device=device)
-        wandb.log({'x': x, 't': t})  # Log training set
+        if is_poisson:
+            x, t, data_params = get_poisson_data(
+                pde_coefs,
+                random=True,
+                num_res_samples=n_res,
+                num_boundary_samples=poisson_boundary_points,
+                device=device,
+            )
+        else:
+            x, t, data_params = get_data(x_range, t_range, n_x, n_t, random=True, num_res_samples=n_res, device=device)
+        wandb.log({'num_train_residual_points': x[0].shape[0]}, commit=False)
         torch.save({
             'x_res': x[0], 'x_left': x[1], 'x_upper': x[2], 'x_lower': x[3],
             't_res': t[0], 't_left': t[1], 't_upper': t[2], 't_lower': t[3],
@@ -893,6 +1104,7 @@ def train(model,
 
     model.train_x = x
     model.train_t = t
+    grad_norm = 0.0
 
     for i in range(num_epochs):
         model.train()
@@ -985,10 +1197,19 @@ def train(model,
                     predictions = torch.vstack(predict(x, t, model)).cpu().detach().numpy()
                 targets = get_ref_solutions(pde_name, pde_coefs, x, t, data_params)
                 train_l2re = l2_relative_error(predictions, targets)
-                
-                n_x_test = int((n_x - 1) / 2) + 1
-                n_t_test = n_t
-                x_test, t_test, data_params_test = get_data(x_range, t_range, n_x_test, n_t_test, random=False, device=device)
+
+                if is_poisson:
+                    x_test, t_test, data_params_test = get_poisson_data(
+                        pde_coefs,
+                        random=False,
+                        num_res_samples=poisson_test_points,
+                        num_boundary_samples=poisson_boundary_points,
+                        device=device,
+                    )
+                else:
+                    n_x_test = int((n_x - 1) / 2) + 1
+                    n_t_test = n_t
+                    x_test, t_test, data_params_test = get_data(x_range, t_range, n_x_test, n_t_test, random=False, device=device)
                 with torch.no_grad():
                     predictions = torch.vstack(predict(x_test, t_test, model)).cpu().detach().numpy()
                 targets = get_ref_solutions(pde_name, pde_coefs, x_test, t_test, data_params_test)
@@ -1031,9 +1252,18 @@ def train(model,
     train_l2re = l2_relative_error(predictions, targets)
 
     # coarse grid for testing
-    n_x_test = int((n_x - 1) / 2) + 1
-    n_t_test = n_t
-    x_test, t_test, data_params_test = get_data(x_range, t_range, n_x_test, n_t_test, random=False, device=device)
+    if is_poisson:
+        x_test, t_test, data_params_test = get_poisson_data(
+            pde_coefs,
+            random=False,
+            num_res_samples=poisson_test_points,
+            num_boundary_samples=poisson_boundary_points,
+            device=device,
+        )
+    else:
+        n_x_test = int((n_x - 1) / 2) + 1
+        n_t_test = n_t
+        x_test, t_test, data_params_test = get_data(x_range, t_range, n_x_test, n_t_test, random=False, device=device)
     with torch.no_grad():
         predictions = torch.vstack(predict(x_test, t_test, model)).cpu().detach().numpy()
     targets = get_ref_solutions(pde_name, pde_coefs, x_test, t_test, data_params_test)
@@ -1080,3 +1310,20 @@ def train(model,
     np.save(metric_file, metrics)
     np.save(record_path, record)
     np.savez(density_path, eigen=density_eigen, weight=density_weight)
+    final_metrics = {name: values[-1] for name, values in metrics.items() if len(values) > 0}
+    final_metrics.update(
+        {
+            "pde_name": pde_name,
+            "opt_name": opt_name,
+            "num_res": n_res,
+            "num_epochs": num_epochs,
+            "set_idx": set_idx,
+            "sample_seed": sample_seed,
+            "initial_seed": initial_seed,
+            "folder": folder,
+            "dataset_path": dataset_path,
+        }
+    )
+    write_json(final_metrics_path, final_metrics)
+    write_json(metrics_history_path, metrics)
+    write_json(record_json_path, record)
