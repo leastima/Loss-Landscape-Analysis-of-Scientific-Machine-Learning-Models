@@ -3,6 +3,12 @@
 本仓库里与 **pendulum + `torchdiffeq.odeint` 的 Neural ODE 训练** 相关的主文件如下。  
 （**相位扫参 / Slurm 包装** 若放在单独目录，见文末「扫参脚本」。）
 
+## Notebook：ALM / 理论演示
+
+| 文件 | 说明 |
+|------|------|
+| [`notebooks/ALM_pr.ipynb`](./notebooks/ALM_pr.ipynb) | **Ren Pu** 的 ALM 相关 **demo**（推导/验证向笔记本；与下方批处理训练入口相互独立）。 |
+
 ## 核心训练入口
 
 | 文件 | 说明 |
