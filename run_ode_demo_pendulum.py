@@ -276,9 +276,9 @@ def main():
              "Larger windows expose longer trajectories per step (more global credit assignment) "
              "but cost more per backward through odeint. Default 128 (capped by horizon).",
     )
-    p.add_argument("--batch-size", type=int,   default=20)
+    p.add_argument("--batch-size", type=int,   default=128)
     p.add_argument("--niters",     type=int,   default=2000)
-    p.add_argument("--solver",     type=str,   default="dopri5",
+    p.add_argument("--solver",     type=str,   default="euler",
                    choices=["dopri5", "rk4", "euler"])
     p.add_argument("--rk4-step",   type=float, default=0.05)
     p.add_argument("--lr",         type=float, default=1e-3)
@@ -387,7 +387,10 @@ def main():
              "inner loss adds rollout L1 unless --alm-inner-no-data. "
              "'data': merit is Adam-style uniform-bbox L_phys (MSE residual); constraint is "
              "g = pred_y[1:]-truth[1:] (same tensor layout as dynamics g). Requires "
-             "--phys-collocation uniform.",
+             "--phys-collocation uniform. "
+             "Project default for NeuralODE pendulum sweeps: --alm-constraint data "
+             "with --alm-merit-weight 1000 and --alm-rho-init 1024 (see "
+             "scripts/run_neuralode_alm_inv4_nt8_constraint_compare.sh).",
     )
     p.add_argument(
         "--alm-merit-weight",

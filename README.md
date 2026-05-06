@@ -9,6 +9,8 @@ This project integrates three main components:
 2. **MultiAdam benchmark** - MultiAdam optimizer designed for multi-objective PDE problems
 3. **RoPINN** - Region optimization for Physics-Informed Neural Networks
 
+**Neural ODE (damped pendulum)** — training entry `run_ode_demo_pendulum.py`, NNCG refine driver, and Slurm / phase-grid helpers under `scripts/` are documented in **[NEURALODE.md](./NEURALODE.md)**.
+
 ## Installation
 
 ### Prerequisites
