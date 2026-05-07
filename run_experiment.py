@@ -45,7 +45,7 @@ def main():
     parser.add_argument('--set_idx', type=int, default=0, help='the index of dataset')
     parser.add_argument('--device', type=str, default=0, help='GPU to use')
     parser.add_argument('--save_path', type=str, default=None, help='path to save the results of experiments')
-    parser.add_argument('--save_model', action="store_true", help='Save the model for analysis later.')
+    parser.add_argument('--save_model', action="store_true", help='Deprecated: final models are now always saved after successful runs.')
 
     parser.add_argument('--hc', type=str, default='none', help='hc method')
     parser.add_argument('--L', type=float, default=1, help='pde loss weight')
@@ -80,7 +80,7 @@ def main():
         "new_data": bool(args.new_data),
         "device": f'cuda:{args.device}' if torch.cuda.is_available() else 'cpu',
         "save_path": args.save_path or "./results",
-        "save_model": args.save_model
+        "save_model": True
     }
 
     # print out arguments
@@ -210,11 +210,9 @@ def main():
         # Get learning rate
         lr = float(experiment_args["opt_params"][0]) if experiment_args["opt_params"] else 1e-3
         
-        # Prepare save directory
-        save_dir = None
-        if experiment_args["save_model"]:
-            folder = os.path.join(folder, f'set_{args.set_idx}', args.hc, f'seed_{initial_seed}')
-            save_dir = folder
+        # MultiAdam model checkpoints are now always saved after successful runs.
+        folder = os.path.join(folder, f'set_{args.set_idx}', args.hc, f'seed_{initial_seed}')
+        save_dir = folder
         
         # Run MultiAdam experiment
         try:
@@ -296,10 +294,7 @@ def main():
                 traceback.print_exc(file=sys.stderr)
                 raise e
 
-            if experiment_args["save_model"]:
-                save_path = os.path.join(folder, f"seed_{initial_seed}.pt")
-                torch.save(model.state_dict(), save_path)
-                print(save_path)
+            print(os.path.join(folder, f"seed_{initial_seed}.pt"))
 
 if __name__ == "__main__":
     main()

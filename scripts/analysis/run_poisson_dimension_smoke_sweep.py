@@ -239,6 +239,7 @@ def build_commands(args: argparse.Namespace) -> List[dict]:
                     commands.append(
                         {
                             "global_task_index": len(commands),
+                            "priority_stage": "stage_3d_last" if dim == 3 else "stage_1d2d_first",
                             "dimension": dim,
                             "frequency_scale": frequency_scale,
                             "num_colloc": num_colloc,
@@ -255,6 +256,17 @@ def build_commands(args: argparse.Namespace) -> List[dict]:
                             "argv": cmd,
                         }
                     )
+    commands.sort(
+        key=lambda item: (
+            1 if int(item["dimension"]) == 3 else 0,
+            int(item["dimension"]),
+            float(item["frequency_scale"]),
+            int(item["num_colloc"]),
+            int(item["seed"]),
+        )
+    )
+    for reordered_index, item in enumerate(commands):
+        item["global_task_index"] = reordered_index
     return commands
 
 
@@ -463,6 +475,7 @@ def main() -> None:
             "total_tasks_full_sweep": total_commands,
             "tasks_in_this_shard": len(commands),
             "dimension": item["dimension"],
+            "priority_stage": item["priority_stage"],
             "param_value": item["frequency_scale"],
             "num_colloc": item["num_colloc"],
             "optimizer": item["optimizer"],
@@ -495,6 +508,7 @@ def main() -> None:
             "total_tasks_full_sweep",
             "tasks_in_this_shard",
             "dimension",
+            "priority_stage",
             "param_value",
             "num_colloc",
             "optimizer",

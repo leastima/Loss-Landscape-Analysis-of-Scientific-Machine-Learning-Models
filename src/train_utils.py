@@ -991,6 +991,7 @@ def train(model,
     final_metrics_path = os.path.join(folder, f"final_metrics.json")
     metrics_history_path = os.path.join(folder, f"metrics_history.json")
     record_json_path = os.path.join(folder, f"record.json")
+    final_model_path = os.path.join(folder, f"seed_{initial_seed}.pt")
     if not os.path.exists(metric_file):
         if not os.path.exists(folder):
             os.makedirs(folder)
@@ -1030,6 +1031,7 @@ def train(model,
             "device": str(device),
             "folder": folder,
             "dataset_path": dataset_path,
+            "final_model_path": final_model_path,
             "new_data": bool(new_data),
             "set_idx": set_idx,
             "sample_seed": sample_seed,
@@ -1310,6 +1312,7 @@ def train(model,
     np.save(metric_file, metrics)
     np.save(record_path, record)
     np.savez(density_path, eigen=density_eigen, weight=density_weight)
+    torch.save(model.state_dict(), final_model_path)
     final_metrics = {name: values[-1] for name, values in metrics.items() if len(values) > 0}
     final_metrics.update(
         {
@@ -1322,6 +1325,7 @@ def train(model,
             "initial_seed": initial_seed,
             "folder": folder,
             "dataset_path": dataset_path,
+            "final_model_path": final_model_path,
         }
     )
     write_json(final_metrics_path, final_metrics)
