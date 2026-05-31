@@ -19,14 +19,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--initial_seed', type=int, default=1234, help='initial seed')
     parser.add_argument('--pde', type=str,
-                        default='convection', help='PDE type')
+                        default='reaction_diffusion', help='PDE type')
     parser.add_argument('--pde_params', type=str,
-                        default='{"beta":30}', help='PDE coefficients')
+                        default='{"nu":2, "rho":15}', help='PDE coefficients')
     parser.add_argument('--opt', type=str, default='lbfgs',
                         help='optimizer to use')
-    parser.add_argument('--opt_params', nargs='+', type=str,
-                        default=None, help='optimizer parameters')
-    parser.add_argument('--num_layers', type=int, default=4,
+    parser.add_argument('--opt_params', type=str,
+                        default='{"max_iter": 10000}', help='optimizer parameters')
+    parser.add_argument('--num_layers', type=int, default=5,
                         help='number of layers of the neural net')
     parser.add_argument('--num_neurons', type=int, default=50,
                         help='number of neurons per layer')
@@ -38,26 +38,34 @@ def main():
                         help='number of temporal sample points')
     parser.add_argument('--num_res', type=int, default=10000,
                         help='number of sampled residual points')
-    parser.add_argument('--epochs', type=int, default=1000,
+    parser.add_argument('--epochs', type=int, default=1,
                         help='number of epochs to run')
     parser.add_argument('--wandb_project', type=str,
                         default='pinns', help='W&B project name')
     parser.add_argument('--new_data', action="store_true", help='whether to create a new training set')
     parser.add_argument('--set_idx', type=int, default=0, help='the index of dataset')
     parser.add_argument('--device', type=str, default=0, help='GPU to use')
-    parser.add_argument('--save_path', type=str, default=None, help='path to save the results of experiments')
+    parser.add_argument('--save_path', type=str, default="output", help='path to save the results of experiments')
     parser.add_argument('--save_model', action="store_true", help='Save the model for analysis later.')
 
-    parser.add_argument('--hc', type=str, default='none', help='hc method')
+    parser.add_argument('--hc', type=str, default='alm', help='hc method')
     parser.add_argument('--L', type=float, default=1, help='pde loss weight')
     parser.add_argument('--alm_mu', type=float, default=2, help='hc method')
     parser.add_argument('--alm_L', type=float, default=1, help='hc method')
-    parser.add_argument('--alm_beta', type=float, default=2, help='hc method')
-    parser.add_argument('--alm_iter', type=float, default=10, help='hc method')
+    parser.add_argument('--alm_beta', type=float, default=1.2, help='hc method')
+    parser.add_argument('--alm_iter', type=float, default=50, help='hc method')
     parser.add_argument('--alm_hc', type=int, default=0b11110, help='hc method')
     parser.add_argument('--alm_weight_decay', type=float, default=0, help='hc method')
 
     parser.add_argument('--cl', action="store_true", help='whether to create a new training set')
+    parser.add_argument(
+        '--alm_init_subdir',
+        action='store_true',
+        help=(
+            'Save this run under .../set_<set_idx>/alm/init_<initial_seed>/ '
+            '(same dataset as set_idx, separate dirs per weight init; avoids overwriting base_metrics).'
+        ),
+    )
 
     # Extract arguments from parser
     args = parser.parse_args()
@@ -83,7 +91,8 @@ def main():
         "new_data": bool(args.new_data),
         "device": f'cuda:{args.device}' if torch.cuda.is_available() else 'cpu',
         "save_path": args.save_path,
-        "save_model": args.save_model
+        "save_model": args.save_model,
+        "alm_init_subdir": bool(getattr(args, "alm_init_subdir", False)),
     }
 
     # print out arguments
@@ -241,6 +250,8 @@ def main():
             total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
             print(f"The totel number of model parameters is {total_params}.")
             folder = os.path.join(folder, f'set_{args.set_idx}', args.hc)
+            if args.alm_init_subdir:
+                folder = os.path.join(folder, f'init_{initial_seed}')
             # train the model
             # print(experiment_args["new_data"], type(experiment_args["new_data"]))
             try:

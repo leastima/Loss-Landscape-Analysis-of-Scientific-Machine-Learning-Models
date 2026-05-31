@@ -1,0 +1,62 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Large binary model/data files
+*.pt
+*.pth
+*.npy
+*.npz
+*.pkl
+*.h5
+*.hdf5
+*.dat
+
+# Landscape images (large PNGs, keep only scripts)
+landscape_neuralode/
+
+# Generated output images and PDFs (reproducible from scripts)
+output/**/*.png
+output/**/*.pdf
+output/**/*.dat
+
+# Large sweep result directories (raw experiment outputs)
+sweep_horizon_*/
+output_rd_*/
+output_wave_*/
+landscape_neuralode_*/
+_smoke_*/
+_tune_*/
+wandb/
+
+# Dataset binaries (keep directory structure but not the .pt files)
+dataset/**/*.pt
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+nohup.out
+*.pid

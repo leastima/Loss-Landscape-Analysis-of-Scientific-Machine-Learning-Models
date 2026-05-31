@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 
 from src.models import PINN
 from src.train_utils import *
-from src.pyhessian import hessian
+from src.pyhessian import hessian, orthonormalization
 from mpl_toolkits.mplot3d import Axes3D
 from matplotlib.colors import LightSource
 from matplotlib.colors import Normalize
@@ -94,7 +94,7 @@ def loss_landscape_2d(model, predict, loss_func, x, t,
     eigvals, eigvecs, _ = hess.eigenvalues(max_num_iter=100, top_n=2)
     d1 = normalize_direction(eigvecs[0], params)
     d2 = normalize_direction(eigvecs[1], params)
-    d2 = orthogonalize(d1, d2)
+    d2 = orthonormalization(d2, [d1])
 
     loss_closure = make_loss_closure(model, x, t, predict, loss_func)
     alphas = np.linspace(-radius, radius, grid)

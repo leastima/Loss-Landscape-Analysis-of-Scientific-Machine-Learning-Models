@@ -1,0 +1,40 @@
+{
+  "methods": {
+    "neuralode_adam600": {
+      "json": "neuralode_adam600.json",
+      "source_sweep_dir": "/Users/wangyuxin/Desktop/test/sciml_pinns/sweep_horizon_physics_adam600_5seeds",
+      "optimizer": "Adam",
+      "epochs": 600,
+      "seeds": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "grid": {
+        "b_values": [
+          1.0,
+          0.5,
+          0.25,
+          0.16666666666666666,
+          0.125,
+          0.1,
+          0.08333333333333333,
+          0.06666666666666667
+        ],
+        "horizon_values": [
+          1.0,
+          2.0,
+          5.0,
+          8.0,
+          10.0,
+          12.0,
+          15.0,
+          20.0
+        ]
+      }
+    }
+  },
+  "output_dir": "/Users/wangyuxin/Desktop/test/sciml_pinns/consolidated_neuralode"
+}
