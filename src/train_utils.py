@@ -21,7 +21,7 @@ from src.hessian_analysis import (
     LOSS_COMP_NAMES,
 )
 
-LOG_FREQ = 20  # Hard-coded for now -- this is done to match the max_iter of the LBFGS optimizer + save time
+LOG_FREQ = 20  # Default; overridable via train(..., log_freq=N). Set log_freq > num_epochs to disable mid-training Hessian.
 
 """
 Helper function for obtaining corresponding domain and loss function of the chosen PDE type. 
@@ -562,6 +562,9 @@ def get_opt(opt_name, opt_params, model_params, *, model=None):
             pinn_hidden_muon_only=pinn_hidden,
             **muon_kw,
         )
+    elif opt_name == 'sgd':
+        from torch.optim import SGD
+        return SGD(model_params, **opt_params)
     elif opt_name == 'adam':
         return Adam(model_params, **opt_params)
     elif opt_name == 'lbfgs':
@@ -725,6 +728,9 @@ OUTPUT:
 # TODO: Make this robust to when log_freq does not match the max_iter of the LBFGS optimizer
 def get_log_times(opt, log_freq, num_epochs):
     log_times = []
+    if log_freq > num_epochs:
+        # Disabled: no mid-training Hessian logging
+        return []
     if isinstance(opt, (Adam_LBFGS_NNCG, Adam_LBFGS_GD)):
         # Get times up to opt.switch_epoch1, starting at log_freq (Adam)
         log_times = list(range(log_freq - 1, opt.switch_epoch1, log_freq))
@@ -743,6 +749,9 @@ def get_log_times(opt, log_freq, num_epochs):
     elif isinstance(opt, LBFGS):
         # Get all times up to num_epochs (possibly including num_epochs), starting at 1 (L-BFGS)
         log_times = list(range(0, num_epochs, 1))
+    else:
+        # Generic: log every log_freq epochs (covers SGD and any other optimizer)
+        log_times = list(range(log_freq - 1, num_epochs, log_freq))
 
     return log_times
 
@@ -942,7 +951,8 @@ def train(model,
           cl,
           L=1, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11110, weight_decay=0,
           save_training_curves=False,
-          save_subspace_analysis=False, subspace_top_k=50, subspace_checkpoint_freq=200
+          save_subspace_analysis=False, subspace_top_k=50, subspace_checkpoint_freq=200,
+          log_freq=LOG_FREQ,
           ):
     record = {
         'loss': [],
@@ -987,7 +997,7 @@ def train(model,
     model.loss_func = loss_func
     model.loss_func_list = loss_func_list
 
-    logging_times = get_log_times(opt, LOG_FREQ, num_epochs)
+    logging_times = get_log_times(opt, log_freq, num_epochs)
     # print(new_data)
     if new_data:
         if not os.path.exists(dataset_path):
@@ -1312,6 +1322,41 @@ def train(model,
         'hessian/max_eigenvalue': top_eigenvalue[0]
     })
     print('hessian/trace: %.5e, hessian/max_eigenvalue: %.5e' % (trace, top_eigenvalue[0]))
+
+    # ---- k (ZD dominant subspace dimension) --------------------------------
+    # Reuse already-computed SLQ density to avoid a second Lanczos run.
+    try:
+        from src.pick_k import generate_density, compute_zd_k
+        _top_k_max = 50
+        _eigvals_lst, _ = hessian_comp.topk_eigenpairs(
+            num_iter=max(100, int(_top_k_max * 1.6)), top_k=_top_k_max, num_run=1)
+        _eigvals_full = np.array(_eigvals_lst[0]).ravel()
+        _slq_eigs = np.array([np.array(e).real for e in density_eigen])
+        _slq_ws   = np.array([np.array(w).real for w in density_weight])
+        _slq_d, _slq_g = generate_density(_slq_eigs, _slq_ws)
+        _k_val, _ = compute_zd_k(_eigvals_full[_eigvals_full > 0], _slq_d, _slq_g)
+        metrics['k'] = int(_k_val)
+        print(f'ZD k: {_k_val}')
+    except Exception as _e:
+        print(f'[WARN] k computation failed: {_e}')
+        metrics['k'] = -1
+
+    # ---- avg / min cross-component subspace overlap ------------------------
+    # Compute top-20 eigenvectors for {total, res, bc, ic} and build 4×4 overlap matrix.
+    try:
+        _comp_data = compute_all_components(model, predict, loss_func, x, t, 20, device)
+        _cross_mat = compute_cross_overlap_matrix(_comp_data)   # 4×4 float64
+        _off_diag  = _cross_mat[~np.eye(4, dtype=bool)]
+        metrics['avg_cross_overlap'] = float(np.nanmean(_off_diag))
+        metrics['min_cross_overlap'] = float(np.nanmin(_off_diag))
+        metrics['cross_overlap_matrix'] = _cross_mat.tolist()   # 4×4 list-of-lists, [total, res, bc, ic]
+        print(f'avg_cross_overlap: {metrics["avg_cross_overlap"]:.4f}  '
+              f'min_cross_overlap: {metrics["min_cross_overlap"]:.4f}')
+    except Exception as _e:
+        print(f'[WARN] cross-overlap computation failed: {_e}')
+        metrics['avg_cross_overlap'] = float('nan')
+        metrics['min_cross_overlap'] = float('nan')
+        metrics['cross_overlap_matrix'] = None
 
     record['loss'].append(loss.item())
     record['Hessian/trace'].append(trace)

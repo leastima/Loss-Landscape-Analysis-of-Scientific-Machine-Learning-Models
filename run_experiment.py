@@ -58,6 +58,8 @@ def main():
     parser.add_argument('--alm_weight_decay', type=float, default=0, help='hc method')
 
     parser.add_argument('--cl', action="store_true", help='whether to create a new training set')
+    parser.add_argument('--log_freq', type=int, default=20,
+                        help='Hessian logging frequency during training. Set > epochs to disable mid-training Hessian.')
 
     # Extract arguments from parser
     args = parser.parse_args()
@@ -83,7 +85,8 @@ def main():
         "new_data": bool(args.new_data),
         "device": f'cuda:{args.device}' if torch.cuda.is_available() else 'cpu',
         "save_path": args.save_path,
-        "save_model": args.save_model
+        "save_model": args.save_model,
+        "log_freq": args.log_freq,
     }
 
     # print out arguments
@@ -265,7 +268,8 @@ def main():
                       hc=args.hc,
                       cl=args.cl,
                       L=args.L, alm_L=args.alm_L, alm_beta=args.alm_beta, alm_iter=args.alm_iter, alm_mu=args.alm_mu,
-                      alm_hc=args.alm_hc, weight_decay=args.alm_weight_decay
+                      alm_hc=args.alm_hc, weight_decay=args.alm_weight_decay,
+                      log_freq=experiment_args["log_freq"],
                       )
             # log error and traceback info to W&B, and exit gracefully
             except Exception as e:
