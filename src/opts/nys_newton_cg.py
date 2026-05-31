@@ -3,14 +3,22 @@ from torch.optim import Optimizer
 from torch.func import vmap
 from functools import reduce
 
-def _armijo(f, x, gx, dx, t, alpha=0.1, beta=0.5):
+def _armijo(f, x, gx, dx, t, alpha=0.01, beta=0.5, max_iters=40, min_t=1e-16):
     """Line search to find a step size that satisfies the Armijo condition."""
     f0 = f(x, 0, dx)
-    f1 = f(x, t, dx)
-    while f1 > f0 + alpha * t * gx.dot(dx):
-        t *= beta
+    if not torch.isfinite(torch.tensor(f0)):
+        return min_t
+    for _ in range(max_iters):
         f1 = f(x, t, dx)
-    return t
+        if not torch.isfinite(torch.tensor(f1)):
+            t *= beta
+            continue
+        if f1 <= f0 + alpha * t * gx.dot(dx):
+            return max(t, min_t)
+        t *= beta
+        if t < min_t:
+            return min_t
+    return max(t, min_t)
 
 def _apply_nys_precond_inv(U, S_mu_inv, mu, lambd_r, x):
     """Applies the inverse of the Nystrom approximation of the Hessian to a vector."""
@@ -85,6 +93,9 @@ class NysNewtonCG(Optimizer):
         cg_tol (float, optional): tolerance for PCG (default: 1e-5)
         cg_max_iters (int, optional): maximum number of PCG iterations (default: 1000)
         line_search_fn (str, optional): either 'armijo' or None (default: None)
+        armijo_alpha (float, optional): Armijo sufficient-decrease constant (default: 0.01, relaxed)
+        armijo_beta (float, optional): Armijo backtracking factor (default: 0.5)
+        armijo_max_iters (int, optional): max Armijo backtracks (default: 40)
         verbose (bool, optional): verbosity (default: False)
         use_double (bool, optional): use float64 precision for better numerical stability (default: False)
         dynamic_damping (bool, optional): automatically increase mu when encountering numerical issues (default: True)
@@ -94,9 +105,13 @@ class NysNewtonCG(Optimizer):
     """
     def __init__(self, params, lr=1.0, rank=10, mu=0.01, chunk_size=1,
                  cg_tol=1e-5, cg_max_iters=1000, line_search_fn=None, verbose=False,
-                 use_double=False, dynamic_damping=True, max_mu=1e2, jitter_factor=1e-6):
+                 use_double=False, dynamic_damping=True, max_mu=1e2, jitter_factor=1e-6,
+                 armijo_alpha=0.01, armijo_beta=0.5, armijo_max_iters=40):
         defaults = dict(lr=lr, rank=rank, chunk_size=chunk_size, mu=mu, cg_tol=cg_tol,
                         cg_max_iters=cg_max_iters, line_search_fn=line_search_fn)
+        self.armijo_alpha = float(armijo_alpha)
+        self.armijo_beta = float(armijo_beta)
+        self.armijo_max_iters = int(armijo_max_iters)
         self.rank = rank
         self.mu = mu
         self.initial_mu = mu  # Store initial mu for dynamic damping
@@ -158,9 +173,11 @@ class NysNewtonCG(Optimizer):
             # Store the previous direction for warm starting PCG
             self.old_dir = d
 
-            # Check if d is a descent direction
+            # Check if d is a descent direction; fallback to gradient if not
             if torch.dot(d, g) <= 0:
-                print("Warning: d is not a descent direction")
+                if self.verbose:
+                    print("Warning: d is not a descent direction; using gradient fallback")
+                d = g.clone()
 
             if self.line_search_fn == 'armijo':
                 x_init = self._clone_param()
@@ -171,8 +188,17 @@ class NysNewtonCG(Optimizer):
                     self._set_param(x)
                     return loss
 
-                # Use -d for convention
-                t = _armijo(obj_func, x_init, g, -d, group['lr'])
+                # Use -d for convention; start step at lr (relaxed Armijo)
+                t = _armijo(
+                    obj_func,
+                    x_init,
+                    g,
+                    -d,
+                    group['lr'],
+                    alpha=self.armijo_alpha,
+                    beta=self.armijo_beta,
+                    max_iters=self.armijo_max_iters,
+                )
             else:
                 t = group['lr']
 

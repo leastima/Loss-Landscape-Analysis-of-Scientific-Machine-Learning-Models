@@ -10,7 +10,16 @@ import re
 import wandb
 import os
 import json
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
 from src.pyhessian import *
+from src.hessian_analysis import (
+    compute_all_components, compute_cross_overlap_matrix,
+    compute_grad_hessian_all, subspace_overlap, save_component_eigenvectors,
+    compute_ftop_all, eigenvalue_stats,
+    LOSS_COMP_NAMES,
+)
 
 LOG_FREQ = 20  # Hard-coded for now -- this is done to match the max_iter of the LBFGS optimizer + save time
 
@@ -27,7 +36,7 @@ OUTPUT:
 - loss_func: loss function that takes (x,t,pred) and computes the total loss
 - pde_coefs: dictionary containing coefficients of the PDE
 """
-def get_pde(pde_name, pde_params_list, loss_name): 
+def get_pde(pde_name, pde_params_list, loss_name, gpinn=False, w_gpinn=1.0): 
     # determine loss type
     loss_options = {
         "l1": {"res": nn.L1Loss(), "bc": nn.L1Loss(), "ic": nn.L1Loss()},
@@ -56,14 +65,25 @@ def get_pde(pde_name, pde_params_list, loss_name):
             t_res, t_left, t_upper, t_lower = t
             outputs_res, outputs_left, outputs_upper, outputs_lower = pred
 
-            u_x = torch.autograd.grad(outputs_res, x_res, grad_outputs=torch .ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
+            # create_graph=True so that loss_res is differentiable w.r.t. model params
+            # (required for optimizer.backward() and overlap Hessian computation)
+            u_x = torch.autograd.grad(outputs_res, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
             u_t = torch.autograd.grad(outputs_res, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
 
-            loss_res = loss_type["res"](u_t + pde_coefs["beta"] * u_x, torch.zeros_like(u_t))
+            residual = u_t + pde_coefs["beta"] * u_x
+            loss_res = loss_type["res"](residual, torch.zeros_like(residual))
+
+            if gpinn:
+                # gPINN: add gradient of PDE residual w.r.t. x and t
+                # create_graph=True so these terms properly contribute to optimizer gradients
+                r_x = torch.autograd.grad(residual, x_res, grad_outputs=torch.ones_like(residual), retain_graph=True, create_graph=True)[0]
+                r_t = torch.autograd.grad(residual, t_res, grad_outputs=torch.ones_like(residual), retain_graph=True, create_graph=True)[0]
+                loss_res = loss_res + w_gpinn * (
+                    loss_type["res"](r_x, torch.zeros_like(r_x)) +
+                    loss_type["res"](r_t, torch.zeros_like(r_t)))
+
             loss_bc = loss_type["bc"](outputs_upper - outputs_lower, torch.zeros_like(outputs_upper))
             loss_ic = loss_type["ic"](outputs_left[:,0], torch.sin(x_left[:,0]))
-
-            # loss = loss_res + loss_bc + loss_ic
 
             return loss_res, loss_bc, loss_ic
 
@@ -123,8 +143,7 @@ def get_pde(pde_name, pde_params_list, loss_name):
                                       create_graph=True)[0]
 
             return u_t - pde_coefs["nu"] * u_xx - pde_coefs["rho"] * outputs_res * (
-                    1 - outputs_res), outputs_upper - outputs_lower, outputs_left[:, 0] - torch.exp(
-                -2 * torch.square(x_left[:, 0] - np.pi))
+                    1 - outputs_res), outputs_upper - outputs_lower, outputs_left[:, 0] - torch.exp(-2 * torch.square(x_left[:, 0] - np.pi))
 
     elif pde_name == "reaction":
         if "rho" not in pde_coefs.keys():
@@ -163,8 +182,17 @@ def get_pde(pde_name, pde_params_list, loss_name):
                    outputs_left[:, 0] - torch.exp(-(1 / 2) * torch.square((x_left[:, 0] - np.pi) / (np.pi / 4)))
 
     elif pde_name == "wave":
+        # Wave equation: u_tt - c^2 * u_xx = 0, x in [0,1], t in [0,1]
+        # IC: u(x,0) = sin(pi*x) + 0.5*sin(beta*pi*x),  u_t(x,0) = 0
+        # BC: u(0,t) = u(1,t) = 0
+        # Exact: sin(pi*x)*cos(c*pi*t) + 0.5*sin(beta*pi*x)*cos(c*beta*pi*t)
+        # Sweep c (wave speed); beta controls IC frequency (fixed externally, e.g. 2).
+        if "c" not in pde_coefs.keys():
+            raise KeyError("c (wave speed) is not specified for wave PDE.")
         if "beta" not in pde_coefs.keys():
-            raise KeyError("beta is not specified for wave PDE.")
+            raise KeyError("beta (IC frequency) is not specified for wave PDE.")
+        _c2   = float(pde_coefs["c"]) ** 2
+        _beta = float(pde_coefs["beta"])
 
         x_range = [0, 1]
         t_range = [0, 1]
@@ -179,15 +207,14 @@ def get_pde(pde_name, pde_params_list, loss_name):
             u_t = torch.autograd.grad(outputs_res, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
             u_tt = torch.autograd.grad(u_t, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
 
-            loss_res = loss_type["res"](u_tt - 4 * u_xx, torch.zeros_like(u_tt))
-            loss_bc = loss_type["bc"](outputs_upper, torch.zeros_like(outputs_upper)) + loss_type["bc"](outputs_lower, torch.zeros_like(outputs_lower))
+            loss_res = loss_type["res"](u_tt - _c2 * u_xx, torch.zeros_like(u_tt))
+            loss_bc  = (loss_type["bc"](outputs_upper, torch.zeros_like(outputs_upper)) +
+                        loss_type["bc"](outputs_lower, torch.zeros_like(outputs_lower)))
 
             ui_t = torch.autograd.grad(outputs_left, t_left, grad_outputs=torch.ones_like(outputs_left), retain_graph=True, create_graph=True)[0]
-
-            loss_ic_1 = loss_type["ic"](outputs_left[:,0], torch.sin(np.pi * x_left[:,0]) + 0.5 * torch.sin(pde_coefs["beta"] * np.pi * x_left[:,0]))
-            loss_ic_2 = loss_type["ic"](ui_t, torch.zeros_like(ui_t))
-
-            loss_ic = loss_ic_1 + loss_ic_2
+            ic_target = torch.sin(np.pi * x_left[:, 0]) + 0.5 * torch.sin(_beta * np.pi * x_left[:, 0])
+            loss_ic = (loss_type["ic"](outputs_left[:, 0], ic_target) +
+                       loss_type["ic"](ui_t, torch.zeros_like(ui_t)))
 
             return loss_res, loss_bc, loss_ic
 
@@ -196,23 +223,19 @@ def get_pde(pde_name, pde_params_list, loss_name):
             t_res, t_left, t_upper, t_lower = t
             outputs_res, outputs_left, outputs_upper, outputs_lower = pred
 
-            u_x = torch.autograd.grad(outputs_res, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
-                                      create_graph=True)[0]
-            u_xx = torch.autograd.grad(u_x, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
-                                       create_graph=True)[0]
-            u_t = torch.autograd.grad(outputs_res, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
-                                      create_graph=True)[0]
-            u_tt = torch.autograd.grad(u_t, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True,
-                                       create_graph=True)[0]
-            ui_t = \
-                torch.autograd.grad(outputs_left, t_left, grad_outputs=torch.ones_like(outputs_left), retain_graph=True,
-                                    create_graph=True)[0]
+            u_x = torch.autograd.grad(outputs_res, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
+            u_xx = torch.autograd.grad(u_x, x_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
+            u_t = torch.autograd.grad(outputs_res, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
+            u_tt = torch.autograd.grad(u_t, t_res, grad_outputs=torch.ones_like(outputs_res), retain_graph=True, create_graph=True)[0]
+            ui_t = torch.autograd.grad(outputs_left, t_left, grad_outputs=torch.ones_like(outputs_left), retain_graph=True, create_graph=True)[0]
 
-            return u_tt - (pde_coefs["c"] ** 2) * u_xx, \
-                outputs_upper, outputs_lower, \
-                   outputs_left[:, 0] - (torch.sin(np.pi * x_left[:, 0]) + 0.5 * torch.sin(
-                       pde_coefs["beta"] * np.pi * x_left[:, 0])), \
-                ui_t
+            ic_target = outputs_left[:, 0] - (torch.sin(np.pi * x_left[:, 0]) +
+                                               0.5 * torch.sin(_beta * np.pi * x_left[:, 0]))
+            return (u_tt - _c2 * u_xx,
+                    outputs_upper,
+                    outputs_lower,
+                    ic_target,
+                    ui_t)
 
     else:
         raise RuntimeError("{} is not a valid PDE name.".format(pde_name))
@@ -251,7 +274,7 @@ def get_ref_solutions(pde_name, pde_coefs, x, t, data_params):
         t = np.linspace(t_range[0], t_range[1], t_num).reshape(-1, 1)
         x_mesh, t_mesh = np.meshgrid(x, t)
         # compute initial solution
-        # TODO: u0 = np.exp(-(1/2) * np.square((x - np.pi) / (np.pi / 4))).flatten()
+        # u0 = np.exp(-(1/2) * np.square((x - np.pi) / (np.pi / 4))).flatten()
         u0 = np.exp(-2 * np.square((x - np.pi))).flatten()
         u = np.zeros((x_num, t_num))
         u[:-1, 0] = u0
@@ -292,9 +315,12 @@ def get_ref_solutions(pde_name, pde_coefs, x, t, data_params):
         sol = np.vstack([compute_sol(x[i].cpu().detach().numpy(), t[i].cpu().detach().numpy()) for i in range(len(x))])
 
     elif pde_name == "wave":
+        # Exact: sin(pi*x)*cos(c*pi*t) + 0.5*sin(beta*pi*x)*cos(c*beta*pi*t)
         def compute_sol(x, t):
-            return np.sin(np.pi * x) * np.cos(pde_coefs["c"] * np.pi * t) \
-                + 0.5 * np.sin(pde_coefs["beta"] * np.pi * x) * np.cos(pde_coefs["c"] * pde_coefs["beta"] * np.pi * t)
+            c    = float(pde_coefs["c"])
+            beta = float(pde_coefs["beta"])
+            return (np.sin(np.pi * x) * np.cos(c * np.pi * t) +
+                    0.5 * np.sin(beta * np.pi * x) * np.cos(c * beta * np.pi * t))
 
         sol = np.vstack([compute_sol(x[i].cpu().detach().numpy(), t[i].cpu().detach().numpy()) for i in range(len(x))])
 
@@ -499,8 +525,44 @@ OUTPUT:
 """
 
 
-def get_opt(opt_name, opt_params, model_params):
-    if opt_name == 'adam':
+def get_opt(opt_name, opt_params, model_params, *, model=None):
+    if opt_name == 'soap':
+        from src.soap import SOAP
+        soap_kw = {k: v for k, v in opt_params.items()
+                   if k in ('lr', 'betas', 'eps', 'weight_decay',
+                             'precondition_frequency', 'max_precond_dim',
+                             'merge_dims', 'precondition_1d',
+                             'normalize_grads', 'correct_bias', 'shampoo_beta',
+                             'data_format')}
+        return SOAP(model_params, **soap_kw)
+    elif opt_name == 'kron':
+        from src.kron import Kron
+        kron_keys = (
+            'lr', 'b1', 'weight_decay', 'preconditioner_update_probability',
+            'max_size_triangular', 'min_ndim_triangular', 'memory_save_mode',
+            'momentum_into_precond_update', 'precond_lr', 'precond_init_scale',
+            'merge_dims', 'mu_dtype', 'precond_dtype',
+        )
+        kron_kw = {k: v for k, v in opt_params.items() if k in kron_keys}
+        return Kron(model_params, **kron_kw)
+    elif opt_name == 'muon':
+        from src.muon import SingleDeviceMuonAuxAdam
+        muon_keys = (
+            'muon_lr', 'muon_momentum', 'muon_weight_decay', 'muon_ns_steps',
+            'muon_nesterov', 'adam_lr', 'adam_betas', 'adam_eps', 'adam_weight_decay',
+            'muon_ns_coeffs', 'muon_use_bf16_ns', 'pinn_hidden_muon_only',
+        )
+        muon_kw = {k: v for k, v in opt_params.items() if k in muon_keys}
+        if 'muon_ns_coeffs' in muon_kw and isinstance(muon_kw['muon_ns_coeffs'], list):
+            muon_kw['muon_ns_coeffs'] = tuple(float(x) for x in muon_kw['muon_ns_coeffs'])
+        pinn_hidden = bool(muon_kw.pop('pinn_hidden_muon_only', False))
+        return SingleDeviceMuonAuxAdam(
+            model_params,
+            model=model if pinn_hidden else None,
+            pinn_hidden_muon_only=pinn_hidden,
+            **muon_kw,
+        )
+    elif opt_name == 'adam':
         return Adam(model_params, **opt_params)
     elif opt_name == 'lbfgs':
         if "history_size" in opt_params:
@@ -685,7 +747,7 @@ def get_log_times(opt, log_freq, num_epochs):
     return log_times
 
 
-def alm(model, device, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11110, weight_decay=0):
+def alm(model, device, alm_mu=2, alm_L=1000, alm_beta=1.2, alm_iter=50, alm_hc=0b11110, weight_decay=0):
     """
     Generalized ALM (Augmented Lagrangian Method)
 
@@ -775,7 +837,7 @@ def alm(model, device, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11
 
         # === 优化一步 ===
         model.train()
-        model.opt = get_opt(model.opt_name, model.opt_params, model.parameters())
+        model.opt = get_opt(model.opt_name, model.opt_params, model.parameters(), model=model)
         model.opt.step(closure)
 
         # 打印每个loss信息
@@ -814,7 +876,7 @@ def curriculum_learning(model, x, t, pde_name, pde_params, loss_name,
     while coef < up_bound:
         x_range, t_range, loss_func, pde_coefs, loss_func_list = get_pde(pde_name, json.dumps(temp_pde_params), loss_name)
         opt_params = get_opt_params(opt_params_list)
-        opt = get_opt(opt_name, opt_params, model.parameters())
+        opt = get_opt(opt_name, opt_params, model.parameters(), model=model)
 
         x, t, data_params = get_data(x_range, t_range, n_x, n_t, random=True, num_res_samples=n_res, device=device)
 
@@ -878,7 +940,9 @@ def train(model,
           initial_seed,
           hc,
           cl,
-          L=1, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11110, weight_decay=0
+          L=1, alm_mu=2, alm_L=100, alm_beta=2, alm_iter=10, alm_hc=0b11110, weight_decay=0,
+          save_training_curves=False,
+          save_subspace_analysis=False, subspace_top_k=50, subspace_checkpoint_freq=200
           ):
     record = {
         'loss': [],
@@ -915,7 +979,7 @@ def train(model,
 
     x_range, t_range, loss_func, pde_coefs, loss_func_list = get_pde(pde_name, pde_params, loss_name)
     opt_params = get_opt_params(opt_params_list)
-    opt = get_opt(opt_name, opt_params, model.parameters())
+    opt = get_opt(opt_name, opt_params, model.parameters(), model=model)
 
     model.opt = opt
     model.opt_name = opt_name
@@ -940,7 +1004,10 @@ def train(model,
         print("Training set has been generated!")
     else:
         training_set = os.path.join(dataset_path, f'train_{set_idx}.pt')
-        data = torch.load(training_set, map_location=device)
+        try:
+            data = torch.load(training_set, map_location=device, weights_only=False)
+        except TypeError:
+            data = torch.load(training_set, map_location=device)
         x = (data['x_res'], data['x_left'], data['x_upper'], data['x_lower'])
         t = (data['t_res'], data['t_left'], data['t_upper'], data['t_lower'])
         data_params = data['data_params']
@@ -952,8 +1019,13 @@ def train(model,
                'loss_bc': loss_bc.item(),
                'loss_ic': loss_ic.item()})
 
-    hessian_comp = hessian(model, predict, loss_func, data=(x, t), device=device)
+    def _hessian_trace_eig(loss_comp=None, data=None):
+        x_cur, t_cur = (x, t) if data is None else data
+        h = hessian(model, predict, loss_func, data=(x_cur, t_cur), loss_comp=loss_comp, device=device)
+        top_eig, _, _ = h.eigenvalues(top_n=1)
+        return h.trace(), float(top_eig[0])
 
+    hessian_comp = hessian(model, predict, loss_func, data=(x, t), device=device)
     top_eigenvalue, _, _ = hessian_comp.eigenvalues(top_n=1)
     trace = hessian_comp.trace()
 
@@ -962,8 +1034,73 @@ def train(model,
     record['Hessian/top_eigenvalue'].append(top_eigenvalue[0])
     print(f"The initial loss and Hessian metrics are {loss.item()}, {trace} and {top_eigenvalue[0]}, respectively.")
 
+    # 训练前：总 + res/bc/ic 四项的 hessian trace、max_eigenvalue
+    tr_res, eig_res = _hessian_trace_eig("res")
+    tr_bc, eig_bc = _hessian_trace_eig("bc")
+    tr_ic, eig_ic = _hessian_trace_eig("ic")
+
+    os.makedirs(folder, exist_ok=True)
+    torch.save(model.state_dict(), os.path.join(folder, "model_before.pt"))
+    metrics['before'] = {
+        'loss_total': loss.item(),
+        'loss_res': loss_res.item(),
+        'loss_bc': loss_bc.item(),
+        'loss_ic': loss_ic.item(),
+        'hessian_trace': float(trace),
+        'hessian_max_eigenvalue': float(top_eigenvalue[0]),
+        'hessian_res_trace': float(tr_res),
+        'hessian_res_max_eigenvalue': float(eig_res),
+        'hessian_bc_trace': float(tr_bc),
+        'hessian_bc_max_eigenvalue': float(eig_bc),
+        'hessian_ic_trace': float(tr_ic),
+        'hessian_ic_max_eigenvalue': float(eig_ic),
+    }
+
     model.train_x = x
     model.train_t = t
+
+    # ---------- 子空间分析 before ----------
+    _sub_before_comps = None
+    _sub_track_epochs = []
+    _sub_track_overlaps = {name: [] for name in LOSS_COMP_NAMES}
+    _sub_track_gh = {}
+    _sub_track_ftop = {}
+    _sub_dir = os.path.join(folder, "subspace_analysis")
+
+    if save_subspace_analysis:
+        print("[SubspaceAnalysis] Computing before-training eigenvectors ...")
+        os.makedirs(_sub_dir, exist_ok=True)
+        model.eval()
+        _sub_before_comps = compute_all_components(
+            model, predict, loss_func, x, t, subspace_top_k, device)
+        save_component_eigenvectors(
+            _sub_before_comps, os.path.join(_sub_dir, 'eigenvectors_before.npz'))
+        np.save(os.path.join(_sub_dir, 'cross_component_before.npy'),
+                compute_cross_overlap_matrix(_sub_before_comps))
+        gh_before = compute_grad_hessian_all(
+            model, predict, loss_func, x, t, device)
+        np.save(os.path.join(_sub_dir, 'grad_hessian_before.npy'), gh_before)
+        ftop_before = compute_ftop_all(
+            _sub_before_comps, model, predict, loss_func, x, t, device)
+        np.save(os.path.join(_sub_dir, 'ftop_before.npy'), ftop_before)
+        _sub_track_gh = {k: [] for k in gh_before.keys()}
+        _sub_track_ftop = {k: [] for k in ftop_before.keys()}
+        print("[SubspaceAnalysis] Before-training analysis done.")
+
+    # 当 save_training_curves 为 True 时，每 epoch 末尾记录 loss 与四种 hessian，训练结束后保存 log 曲线
+    curve_epochs = []
+    curve_loss_total = []
+    curve_loss_res = []
+    curve_loss_bc = []
+    curve_loss_ic = []
+    curve_hessian_trace = []
+    curve_hessian_max_eig = []
+    curve_hessian_res_trace = []
+    curve_hessian_res_max_eig = []
+    curve_hessian_bc_trace = []
+    curve_hessian_bc_max_eig = []
+    curve_hessian_ic_trace = []
+    curve_hessian_ic_max_eig = []
 
     if cl:
         curriculum_learning(model, x, t, pde_name, pde_params, loss_name, opt_name, opt_params_list,
@@ -1049,13 +1186,64 @@ def train(model,
                     i + 1, loss.item(), trace, top_eigenvalue[0])
                 )
 
+        # 每 epoch 末尾：若开启 save_training_curves，记录 loss（per-epoch Hessian 计算已禁用以节省时间）
+        if save_training_curves:
+            model.eval()
+            lr, lb, li = loss_func(x, t, predict(x, t, model))
+            lt = lr + lb + li
+            curve_epochs.append(i + 1)
+            curve_loss_total.append(lt.item())
+            curve_loss_res.append(lr.item())
+            curve_loss_bc.append(lb.item())
+            curve_loss_ic.append(li.item())
+
+        # 子空间分析：每 subspace_checkpoint_freq epoch 计算一次子空间 overlap + gradient-Hessian overlap + f_top
+        if save_subspace_analysis and _sub_before_comps is not None \
+                and (i + 1) % subspace_checkpoint_freq == 0:
+            model.eval()
+            cur_comps = compute_all_components(
+                model, predict, loss_func, x, t, subspace_top_k, device)
+            _sub_track_epochs.append(i + 1)
+            for name in LOSS_COMP_NAMES:
+                V_b = _sub_before_comps[name]['eigenvectors']
+                V_c = cur_comps[name]['eigenvectors']
+                _sub_track_overlaps[name].append(subspace_overlap(V_b, V_c))
+            cur_gh = compute_grad_hessian_all(
+                model, predict, loss_func, x, t, device)
+            for k_key, v_val in cur_gh.items():
+                _sub_track_gh[k_key].append(v_val)
+            cur_ftop = compute_ftop_all(
+                cur_comps, model, predict, loss_func, x, t, device)
+            for k_key, v_val in cur_ftop.items():
+                if k_key not in _sub_track_ftop:
+                    _sub_track_ftop[k_key] = []
+                _sub_track_ftop[k_key].append(v_val)
+
     # post train
     if 'alm' in hc:
-        alm(model, device, alm_mu, alm_L, alm_beta, alm_iter, alm_hc, weight_decay)
+        # Snapshot pretrain weights (the optimizer used in the main loop, e.g. LBFGS)
+        # right before ALM starts. Lets downstream analysis compare LBFGS-pretrain
+        # vs LBFGS+ALM checkpoints without having to redo the pretrain pass.
+        pre_alm_path = os.path.join(folder, "model_pre_alm.pt")
+        torch.save(model.state_dict(), pre_alm_path)
+        print(f"[ckpt] saved pre-ALM weights -> {pre_alm_path}")
+        # Last ALM inner objective (augmented Lagrangian on train collocation); see `alm()` closure.
+        alm_obj_final = alm(model, device, alm_mu, alm_L, alm_beta, int(alm_iter), alm_hc, weight_decay)
+        metrics['alm_augmented_loss_final'] = float(alm_obj_final)
+        print(f"[alm] augmented Lagrangian objective (final inner step): {alm_obj_final:.5e}")
 
     # evaluate training loss
     loss_res, loss_bc, loss_ic = loss_func(x, t, predict(x, t, model))
-    loss = loss_res + loss_bc + loss_ic
+    loss = L * loss_res + loss_bc + loss_ic
+
+    model.train()
+    model.zero_grad()
+    loss.backward(retain_graph=False)
+    grad_norm = 0.0
+    for p in model.parameters():
+        if p.grad is not None:
+            grad_norm += float(p.grad.norm().item() ** 2)
+    grad_norm = grad_norm ** 0.5
 
     wandb.log({'loss': loss.item(),
                'loss_res': loss_res.item(),
@@ -1104,10 +1292,17 @@ def train(model,
     outputs = predict(x, t, model)
 
     hessian_comp = hessian(model, predict, loss_func, data=(x, t), device=device)
-
     top_eigenvalue, _, _ = hessian_comp.eigenvalues(top_n=1)
     trace = hessian_comp.trace()
     density_eigen, density_weight = hessian_comp.density(num_run=10)
+
+    # Spectral density for all 4 loss components (for plotting full Hessian spectrum)
+    density_by_comp = {'total': (density_eigen, density_weight)}
+    for loss_comp in ["res", "bc", "ic"]:
+        h_comp = hessian(model, predict, loss_func, data=(x, t),
+                         loss_comp=loss_comp, device=device)
+        de, dw = h_comp.density(num_run=10)
+        density_by_comp[loss_comp] = (de, dw)
 
     metrics['hessian_top_eigenvalue'].append(top_eigenvalue[0])
     metrics['hessian_trace'].append(trace)
@@ -1122,8 +1317,163 @@ def train(model,
     record['Hessian/trace'].append(trace)
     record['Hessian/top_eigenvalue'].append(top_eigenvalue[0])
 
+    # 训练后：总 + res/bc/ic 四项的 hessian trace、max_eigenvalue
+    tr_res, eig_res = _hessian_trace_eig("res")
+    tr_bc, eig_bc = _hessian_trace_eig("bc")
+    tr_ic, eig_ic = _hessian_trace_eig("ic")
+
+    torch.save(model.state_dict(), os.path.join(folder, "model_after.pt"))
+    metrics['after'] = {
+        'loss_total': float(loss.item()),
+        'loss_res': float(loss_res.item()),
+        'loss_bc': float(loss_bc.item()),
+        'loss_ic': float(loss_ic.item()),
+        'hessian_trace': float(trace),
+        'hessian_max_eigenvalue': float(top_eigenvalue[0]),
+        'hessian_res_trace': float(tr_res),
+        'hessian_res_max_eigenvalue': float(eig_res),
+        'hessian_bc_trace': float(tr_bc),
+        'hessian_bc_max_eigenvalue': float(eig_bc),
+        'hessian_ic_trace': float(tr_ic),
+        'hessian_ic_max_eigenvalue': float(eig_ic),
+    }
+
+    # 训练后（test data）：用算 test error 的 x_test, t_test 算 test loss 与四项 Hessian
+    model.eval()
+    loss_res_test, loss_bc_test, loss_ic_test = loss_func(x_test, t_test, predict(x_test, t_test, model))
+    loss_test = loss_res_test + loss_bc_test + loss_ic_test
+    tr_test, eig_test = _hessian_trace_eig(None, (x_test, t_test))
+    tr_res_t, eig_res_t = _hessian_trace_eig("res", (x_test, t_test))
+    tr_bc_t, eig_bc_t = _hessian_trace_eig("bc", (x_test, t_test))
+    tr_ic_t, eig_ic_t = _hessian_trace_eig("ic", (x_test, t_test))
+    metrics['after_test'] = {
+        'loss_total': float(loss_test.item()),
+        'loss_res': float(loss_res_test.item()),
+        'loss_bc': float(loss_bc_test.item()),
+        'loss_ic': float(loss_ic_test.item()),
+        'hessian_trace': float(tr_test),
+        'hessian_max_eigenvalue': float(eig_test),
+        'hessian_res_trace': float(tr_res_t),
+        'hessian_res_max_eigenvalue': float(eig_res_t),
+        'hessian_bc_trace': float(tr_bc_t),
+        'hessian_bc_max_eigenvalue': float(eig_bc_t),
+        'hessian_ic_trace': float(tr_ic_t),
+        'hessian_ic_max_eigenvalue': float(eig_ic_t),
+    }
+
+    # ---------- 子空间分析 after ----------
+    if save_subspace_analysis and _sub_before_comps is not None:
+        print("[SubspaceAnalysis] Computing after-training eigenvectors ...")
+        model.eval()
+        _sub_after_comps = compute_all_components(
+            model, predict, loss_func, x, t, subspace_top_k, device)
+        save_component_eigenvectors(
+            _sub_after_comps, os.path.join(_sub_dir, 'eigenvectors_after.npz'))
+        np.save(os.path.join(_sub_dir, 'cross_component_after.npy'),
+                compute_cross_overlap_matrix(_sub_after_comps))
+        gh_after = compute_grad_hessian_all(
+            model, predict, loss_func, x, t, device)
+        np.save(os.path.join(_sub_dir, 'grad_hessian_after.npy'), gh_after)
+        ftop_after = compute_ftop_all(
+            _sub_after_comps, model, predict, loss_func, x, t, device)
+        np.save(os.path.join(_sub_dir, 'ftop_after.npy'), ftop_after)
+
+        # Append final point to trajectory
+        _sub_track_epochs.append(num_epochs)
+        for name in LOSS_COMP_NAMES:
+            V_b = _sub_before_comps[name]['eigenvectors']
+            V_a = _sub_after_comps[name]['eigenvectors']
+            _sub_track_overlaps[name].append(subspace_overlap(V_b, V_a))
+        for k_key, v_val in gh_after.items():
+            if k_key not in _sub_track_gh:
+                _sub_track_gh[k_key] = []
+            _sub_track_gh[k_key].append(v_val)
+        for k_key, v_val in ftop_after.items():
+            if k_key not in _sub_track_ftop:
+                _sub_track_ftop[k_key] = []
+            _sub_track_ftop[k_key].append(v_val)
+
+        # Save trajectory
+        traj_save = {
+            'epochs': np.array(_sub_track_epochs),
+            **{f'overlap_{name}': np.array(vs)
+               for name, vs in _sub_track_overlaps.items()},
+            **{k: np.array(vs) for k, vs in _sub_track_gh.items()},
+            **{k: np.array(vs) for k, vs in _sub_track_ftop.items()},
+        }
+        np.savez(os.path.join(_sub_dir, 'overlap_trajectory.npz'), **traj_save)
+        print("[SubspaceAnalysis] After-training analysis done. Files saved to:", _sub_dir)
+
+    # 训练结束后：若开启了 save_training_curves，将 loss 与 hessian 的 log 曲线保存到 folder
+    if save_training_curves and len(curve_epochs) > 0:
+        eps = 1e-20
+        epochs = np.array(curve_epochs)
+        os.makedirs(folder, exist_ok=True)
+        np.savez(
+            os.path.join(folder, "training_curves_data.npz"),
+            epoch=epochs,
+            loss_total=np.array(curve_loss_total),
+            loss_res=np.array(curve_loss_res),
+            loss_bc=np.array(curve_loss_bc),
+            loss_ic=np.array(curve_loss_ic),
+            hessian_trace=np.array(curve_hessian_trace),
+            hessian_max_eig=np.array(curve_hessian_max_eig),
+            hessian_res_trace=np.array(curve_hessian_res_trace),
+            hessian_res_max_eig=np.array(curve_hessian_res_max_eig),
+            hessian_bc_trace=np.array(curve_hessian_bc_trace),
+            hessian_bc_max_eig=np.array(curve_hessian_bc_max_eig),
+            hessian_ic_trace=np.array(curve_hessian_ic_trace),
+            hessian_ic_max_eig=np.array(curve_hessian_ic_max_eig),
+        )
+        fig, ax = plt.subplots(1, 1, figsize=(8, 5))
+        ax.semilogy(epochs, np.maximum(curve_loss_total, eps), label='total')
+        ax.semilogy(epochs, np.maximum(curve_loss_res, eps), label='pde (res)')
+        ax.semilogy(epochs, np.maximum(curve_loss_bc, eps), label='bc')
+        ax.semilogy(epochs, np.maximum(curve_loss_ic, eps), label='ic')
+        ax.set_xlabel('Epoch')
+        ax.set_ylabel('Loss (log scale)')
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+        fig.savefig(os.path.join(folder, "training_curves_loss_log.pdf"), bbox_inches='tight')
+        plt.close(fig)
+        # Hessian trace / max-eig plots: only if data was actually recorded
+        if len(curve_hessian_trace) == len(curve_epochs) and len(curve_hessian_trace) > 0:
+            fig, ax = plt.subplots(1, 1, figsize=(8, 5))
+            ax.semilogy(epochs, np.maximum(curve_hessian_trace, eps), label='total')
+            ax.semilogy(epochs, np.maximum(curve_hessian_res_trace, eps), label='pde (res)')
+            ax.semilogy(epochs, np.maximum(curve_hessian_bc_trace, eps), label='bc')
+            ax.semilogy(epochs, np.maximum(curve_hessian_ic_trace, eps), label='ic')
+            ax.set_xlabel('Epoch')
+            ax.set_ylabel('Hessian trace (log scale)')
+            ax.legend()
+            ax.grid(True, alpha=0.3)
+            fig.savefig(os.path.join(folder, "training_curves_hessian_trace_log.pdf"), bbox_inches='tight')
+            plt.close(fig)
+            fig, ax = plt.subplots(1, 1, figsize=(8, 5))
+            ax.semilogy(epochs, np.maximum(curve_hessian_max_eig, eps), label='total')
+            ax.semilogy(epochs, np.maximum(curve_hessian_res_max_eig, eps), label='pde (res)')
+            ax.semilogy(epochs, np.maximum(curve_hessian_bc_max_eig, eps), label='bc')
+            ax.semilogy(epochs, np.maximum(curve_hessian_ic_max_eig, eps), label='ic')
+            ax.set_xlabel('Epoch')
+            ax.set_ylabel('Hessian max eigenvalue (log scale)')
+            ax.legend()
+            ax.grid(True, alpha=0.3)
+            fig.savefig(os.path.join(folder, "training_curves_hessian_max_eig_log.pdf"), bbox_inches='tight')
+            plt.close(fig)
+        print("Training log curves saved to %s" % folder)
+
     os.makedirs(os.path.dirname(record_path), exist_ok=True)
     os.makedirs(os.path.dirname(density_path), exist_ok=True)
     np.save(metric_file, metrics)
     np.save(record_path, record)
-    np.savez(density_path, eigen=density_eigen, weight=density_weight)
+    # Save spectral density for all loss components (each: list of runs, flatten for storage)
+    def _flatten_density(eigen_list_full, weight_list_full):
+        e = np.concatenate([np.asarray(r).flatten() for r in eigen_list_full])
+        w = np.concatenate([np.asarray(r).flatten() for r in weight_list_full])
+        return e, w
+    density_save = {}
+    for comp_name, (de, dw) in density_by_comp.items():
+        ee, ww = _flatten_density(de, dw)
+        density_save[f'eigen_{comp_name}'] = ee
+        density_save[f'weight_{comp_name}'] = ww
+    np.savez(density_path, **density_save)
