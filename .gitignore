@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+*.egg-info/
+
+# IDE
+.idea/
+.vscode/
+
+# Output / data (large, not committed)
+output/
+output_*/
+dataset/
+logs/
+sh/alm/logs/
+sweep_*/
+landscape_neuralode/
+
+# Misc
+*.log
+verify_scipy_eigsh.log
